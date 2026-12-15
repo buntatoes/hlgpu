@@ -14,12 +14,6 @@ GPU compute runtime and SPIR-V kernel builder for the H programming language.
 
 The library has no external dependencies and compiles directly with `hlc`. It can be built and tested on its own, or linked into `hllibs` and other H projects through `h.toml`.
 
-## What Works Today (`0.1.0`)
-
-- **SPIR-V 1.3 kernel builder and verifier (`src/kernel.hln`)**: `KernelBuilder` emits complete `GLCompute` SPIR-V 1.3 modules from H code, including storage buffers, push constants, workgroup shared memory, structured control flow, control barriers, buffer atomics, and `GLSL.std.450` math instructions. `verify_spirv` checks generated or external SPIR-V word streams before dispatch.
-- **Dynamic Vulkan 1.1 compute runtime (`src/vk_compute.hln`)**: Loads `libvulkan` or MoltenVK at runtime through `dlopen` and `dlsym` on FreeBSD, Linux, and macOS, with no link-time dependency on Vulkan headers or libraries.
-- **Device, buffer, and encoder API (`src/device.hln`)**: `GpuDevice` selects a compute-capable GPU and exposes device limits (`GpuDeviceInfo`). `GpuBuffer` supports both host-visible and device-local storage buffers with automatic staging transfers for uploads and downloads. `ComputeEncoder` records multi-pass dispatches with explicit compute memory barriers and fence synchronization, paired with `PushPacker` for little-endian push constant packing.
-- **Built-in compute kernels (`src/kernels.hln`)**: Six ready-to-use `F32` kernels built with `KernelBuilder`: `vec_add`, `saxpy`, `relu`, `gelu`, tiled shared-memory `matmul`, and workgroup tree `reduce_sum`.
 
 ## Quick Start
 
