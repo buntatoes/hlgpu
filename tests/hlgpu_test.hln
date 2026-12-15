@@ -1,0 +1,500 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 buntatoes
+#
+# Unit and live-GPU integration tests for hlgpu:
+#   - SPIR-V 1.3 codegen & structural verification for all built-in kernels
+#   - Custom user-authored kernel DSL verification
+#   - Live Vulkan compute execution (vec_add, saxpy, relu, gelu, tiled matmul,
+#     multi-pass shared-memory reduce_sum with compute barrier, and atomics)
+
+import "std/test" as t
+import "kernel"
+import "vk_compute"
+import "device"
+import "kernels"
+
+def abs_f32(x: F32) -> F32
+  if x < 0.0.to_f32
+    return 0.0.to_f32 - x
+  end
+  x
+end
+
+def test_spirv_builtin_kernels_verify() -> Void
+  # 1. vec_add_f32
+  va = kernel_vec_add_f32(64)
+  iva = verify_spirv(va.as_slice)
+  t.assert(iva.valid, "vec_add_f32 SPIR-V valid")
+  t.assert_eq_u64(iva.error_code.to_u64, 0, "vec_add_f32 error_code == 0")
+  t.assert_eq_u64(iva.major.to_u64, 1, "vec_add_f32 SPIR-V major == 1")
+  t.assert_eq_u64(iva.minor.to_u64, 3, "vec_add_f32 SPIR-V minor == 3")
+  t.assert(iva.has_gl_compute, "vec_add_f32 GLCompute entry point")
+  t.assert(iva.has_local_size, "vec_add_f32 LocalSize mode")
+  t.assert_eq_u64(iva.local_x.to_u64, 64, "vec_add_f32 local_x == 64")
+  t.assert_eq_u64(iva.local_y.to_u64, 1, "vec_add_f32 local_y == 1")
+  t.assert_eq_u64(iva.local_z.to_u64, 1, "vec_add_f32 local_z == 1")
+  t.assert_eq_u64(iva.storage_buffer_count.to_u64, 3, "vec_add_f32 3 SSBOs")
+  t.assert(iva.has_push_constants, "vec_add_f32 has push constants")
+  t.assert(!iva.has_workgroup_memory, "vec_add_f32 no workgroup memory")
+
+  va_bytes = spirv_to_bytes(va.as_slice)
+  t.assert_eq_u64(va_bytes.len.to_u64, (va.len * 4).to_u64, "spirv_to_bytes length")
+  t.assert_eq_u64(va_bytes[0].to_u64, 0x03, "SPIR-V magic LE byte 0")
+  t.assert_eq_u64(va_bytes[1].to_u64, 0x02, "SPIR-V magic LE byte 1")
+  t.assert_eq_u64(va_bytes[2].to_u64, 0x23, "SPIR-V magic LE byte 2")
+  t.assert_eq_u64(va_bytes[3].to_u64, 0x07, "SPIR-V magic LE byte 3")
+
+  # 2. saxpy_f32
+  sx = kernel_saxpy_f32(128)
+  isx = verify_spirv(sx.as_slice)
+  t.assert(isx.valid and isx.has_gl_compute and isx.has_push_constants, "saxpy_f32 SPIR-V valid")
+  t.assert_eq_u64(isx.local_x.to_u64, 128, "saxpy_f32 local_x == 128")
+  t.assert_eq_u64(isx.storage_buffer_count.to_u64, 2, "saxpy_f32 2 SSBOs")
+
+  # 3. relu_f32
+  rl = kernel_relu_f32(64)
+  irl = verify_spirv(rl.as_slice)
+  t.assert(irl.valid and irl.has_gl_compute and irl.has_push_constants, "relu_f32 SPIR-V valid")
+  t.assert_eq_u64(irl.storage_buffer_count.to_u64, 2, "relu_f32 2 SSBOs")
+
+  # 4. gelu_f32
+  gl = kernel_gelu_f32(64)
+  igl = verify_spirv(gl.as_slice)
+  t.assert(igl.valid and igl.has_gl_compute and igl.has_push_constants, "gelu_f32 SPIR-V valid")
+  t.assert_eq_u64(igl.storage_buffer_count.to_u64, 2, "gelu_f32 2 SSBOs")
+
+  # 5. matmul_f32 (tiled 16x16 with shared memory & control barrier)
+  mm = kernel_matmul_f32(16)
+  imm = verify_spirv(mm.as_slice)
+  t.assert(imm.valid and imm.has_gl_compute and imm.has_local_size, "matmul_f32 SPIR-V valid")
+  t.assert_eq_u64(imm.local_x.to_u64, 16, "matmul_f32 local_x == 16")
+  t.assert_eq_u64(imm.local_y.to_u64, 16, "matmul_f32 local_y == 16")
+  t.assert_eq_u64(imm.storage_buffer_count.to_u64, 3, "matmul_f32 3 SSBOs")
+  t.assert(imm.has_push_constants, "matmul_f32 push constants")
+  t.assert(imm.has_workgroup_memory, "matmul_f32 workgroup shared memory")
+  t.assert(imm.has_control_barrier, "matmul_f32 OpControlBarrier")
+
+  # 6. reduce_sum_f32 (shared memory tree reduction & control barrier)
+  rd = kernel_reduce_sum_f32(64)
+  ird = verify_spirv(rd.as_slice)
+  t.assert(ird.valid and ird.has_gl_compute and ird.has_local_size, "reduce_sum_f32 SPIR-V valid")
+  t.assert_eq_u64(ird.local_x.to_u64, 64, "reduce_sum_f32 local_x == 64")
+  t.assert_eq_u64(ird.storage_buffer_count.to_u64, 2, "reduce_sum_f32 2 SSBOs")
+  t.assert(ird.has_push_constants, "reduce_sum_f32 push constants")
+  t.assert(ird.has_workgroup_memory, "reduce_sum_f32 workgroup shared memory")
+  t.assert(ird.has_control_barrier, "reduce_sum_f32 OpControlBarrier")
+
+  # 7. Verifier rejects malformed SPIR-V streams
+  bad_short: StaticArray[U32, 3] = [kernel.spv_magic, kernel.spv_version_1_3, 0]
+  t.assert(!verify_spirv(bad_short.as_slice).valid, "reject too-short SPIR-V")
+
+  bad_magic: StaticArray[U32, 6] = [0x12345678, kernel.spv_version_1_3, 0, 10, 0, 0x00010038]
+  t.assert(!verify_spirv(bad_magic.as_slice).valid, "reject bad SPIR-V magic")
+
+  bad_trunc: StaticArray[U32, 6] = [kernel.spv_magic, kernel.spv_version_1_3, 0, 10, 0, 0x0005000F]
+  t.assert(!verify_spirv(bad_trunc.as_slice).valid, "reject truncated SPIR-V instruction")
+end
+
+def build_custom_xor_atomic_kernel() -> KernelBuilder
+  kb = KernelBuilder.new(32, 1, 1)
+  buf_in = kb.storage_buffer_u32(0)
+  buf_out = kb.storage_buffer_u32(1)
+  buf_cnt = kb.storage_buffer_u32(2)
+  p_n = kb.push_u32()
+  p_mask = kb.push_u32()
+
+  scratch = kb.shared_array_u32(32)
+
+  gid = kb.global_id_x()
+  lid = kb.local_id_x()
+  n = kb.load_push(p_n)
+  mask = kb.load_push(p_mask)
+  c_zero = kb.const_u32(0)
+  c_one = kb.const_u32(1)
+  c_seven = kb.const_u32(7)
+
+  kb.begin_if(kb.lt(gid, n))
+  v = kb.load_buffer(buf_in, gid)
+  xored = kb.bit_xor(v, mask)
+  kb.store_shared(scratch, lid, kb.add(xored, c_seven))
+  kb.begin_else()
+  kb.store_shared(scratch, lid, c_zero)
+  kb.end_if()
+
+  kb.barrier()
+
+  kb.begin_if(kb.lt(gid, n))
+  res = kb.load_shared(scratch, lid)
+  kb.store_buffer(buf_out, gid, res)
+  _ = kb.atomic_add_buffer(buf_cnt, c_zero, c_one)
+  kb.end_if()
+  kb
+end
+
+def test_custom_user_kernel_dsl_and_helpers() -> Void
+  kb = build_custom_xor_atomic_kernel()
+  words = kb.build()
+  info = verify_spirv(words.as_slice)
+  t.assert(info.valid, "custom user kernel SPIR-V valid")
+  t.assert_eq_u64(info.local_x.to_u64, 32, "custom kernel local_x == 32")
+  t.assert_eq_u64(info.storage_buffer_count.to_u64, 3, "custom kernel 3 SSBOs")
+  t.assert(info.has_push_constants, "custom kernel push constants")
+  t.assert(info.has_workgroup_memory, "custom kernel shared memory")
+  t.assert(info.has_control_barrier, "custom kernel barrier")
+  t.assert_eq_u64(kb.push_constant_bytes().to_u64, 8, "custom kernel 8 bytes push constants")
+
+  # Verify build() is idempotent
+  words2 = kb.build()
+  t.assert_eq_u64(words.len.to_u64, words2.len.to_u64, "build() idempotent length")
+
+  # Verify PushPacker encoding and div_ceil_u32
+  pk = PushPacker.new()
+  _ = pk.push_u32(0x12345678).push_f32(1.0.to_f32)
+  sl = pk.as_slice()
+  t.assert_eq_u64(sl.len.to_u64, 8, "PushPacker 8 bytes")
+  t.assert_eq_u64(sl[0].to_u64, 0x78, "PushPacker LE byte 0")
+  t.assert_eq_u64(sl[3].to_u64, 0x12, "PushPacker LE byte 3")
+  t.assert_eq_u64(div_ceil_u32(0, 64).to_u64, 0, "div_ceil(0, 64) == 0")
+  t.assert_eq_u64(div_ceil_u32(1, 64).to_u64, 1, "div_ceil(1, 64) == 1")
+  t.assert_eq_u64(div_ceil_u32(64, 64).to_u64, 1, "div_ceil(64, 64) == 1")
+  t.assert_eq_u64(div_ceil_u32(65, 64).to_u64, 2, "div_ceil(65, 64) == 2")
+end
+
+def test_live_gpu_elementwise_kernels() -> Void
+  dev_opt = gpu_create_device()
+  if dev_opt == nil
+    # Headless environment without a Vulkan ICD: skip live dispatch cleanly
+    return
+  end
+  dev = dev_opt
+  defer dev.destroy()
+
+  info = dev.info()
+  t.assert(info.name.len > 0, "GPU device name non-empty")
+  t.assert(info.max_workgroup_size_x >= 64, "GPU maxWorkGroupSizeX >= 64")
+  t.assert(info.max_compute_shared_memory_size >= 16384, "GPU shared memory >= 16 KiB")
+  t.assert(info.max_storage_buffer_range > 0, "GPU maxStorageBufferRange > 0")
+
+  # ---- 1. vec_add_f32 on device-local buffers (exercises staging upload & download) ----
+  n: Usize = 1024
+  host_a = Array[F32].new()
+  host_b = Array[F32].new()
+  i: Usize = 0
+  while i < n
+    host_a.push((i.to_f32) * 0.5.to_f32 + 1.0.to_f32)
+    host_b.push((i.to_f32) * 1.25.to_f32 - 3.0.to_f32)
+    i += 1
+  end
+
+  ba_opt = dev.create_buffer_f32(host_a.as_slice, false)
+  bb_opt = dev.create_buffer_f32(host_b.as_slice, false)
+  bo_opt = dev.create_storage_buffer((n * 4).to_u64, false)
+  p_va_opt = dev.create_pipeline_from_builder(kernel_vec_add_f32_builder(64))
+  t.assert(ba_opt != nil and bb_opt != nil and bo_opt != nil and p_va_opt != nil, "vec_add GPU resources created")
+  if ba_opt == nil or bb_opt == nil or bo_opt == nil or p_va_opt == nil
+    return
+  end
+  ba = ba_opt
+  bb = bb_opt
+  bo = bo_opt
+  p_va = p_va_opt
+  defer ba.destroy()
+  defer bb.destroy()
+  defer bo.destroy()
+  defer p_va.destroy()
+
+  pk_va = PushPacker.new()
+  _ = pk_va.push_u32(n.to_u32)
+  va_bufs: Array[GpuBuffer] = [ba, bb, bo]
+  t.assert(dev.dispatch(p_va, va_bufs.as_slice, pk_va.as_slice(), div_ceil_u32(n.to_u32, 64)), "vec_add dispatch ok")
+
+  out_va = bo.download_f32(n)
+  t.assert_eq_u64(out_va.len.to_u64, n.to_u64, "vec_add readback count")
+  i = 0
+  while i < n
+    expected = host_a[i] + host_b[i]
+    t.assert(abs_f32(out_va[i] - expected) < 0.0001.to_f32, "vec_add numerical match")
+    i += 1
+  end
+
+  # ---- 2. saxpy_f32: y[i] = 2.5 * x[i] + y[i] ----
+  n_sx: Usize = 512
+  sx_x = Array[F32].new()
+  sx_y = Array[F32].new()
+  i = 0
+  while i < n_sx
+    sx_x.push((i.to_f32) * 0.25.to_f32)
+    sx_y.push(10.0.to_f32 - (i.to_f32) * 0.1.to_f32)
+    i += 1
+  end
+  alpha: F32 = 2.5.to_f32
+
+  bx_opt = dev.create_buffer_f32(sx_x.as_slice, true)
+  by_opt = dev.create_buffer_f32(sx_y.as_slice, true)
+  p_sx_opt = dev.create_pipeline_from_builder(kernel_saxpy_f32_builder(64))
+  t.assert(bx_opt != nil and by_opt != nil and p_sx_opt != nil, "saxpy GPU resources created")
+  if bx_opt == nil or by_opt == nil or p_sx_opt == nil
+    return
+  end
+  bx = bx_opt
+  by = by_opt
+  p_sx = p_sx_opt
+  defer bx.destroy()
+  defer by.destroy()
+  defer p_sx.destroy()
+
+  pk_sx = PushPacker.new()
+  _ = pk_sx.push_u32(n_sx.to_u32).push_f32(alpha)
+  sx_bufs: Array[GpuBuffer] = [bx, by]
+  t.assert(dev.dispatch(p_sx, sx_bufs.as_slice, pk_sx.as_slice(), div_ceil_u32(n_sx.to_u32, 64)), "saxpy dispatch ok")
+
+  out_sx = by.download_f32(n_sx)
+  t.assert_eq_u64(out_sx.len.to_u64, n_sx.to_u64, "saxpy readback count")
+  i = 0
+  while i < n_sx
+    expected = alpha * sx_x[i] + sx_y[i]
+    t.assert(abs_f32(out_sx[i] - expected) < 0.001.to_f32, "saxpy numerical match")
+    i += 1
+  end
+
+  # ---- 3. relu_f32 (non-multiple of workgroup size: 257 elements) ----
+  n_rl: Usize = 257
+  rl_in = Array[F32].new()
+  i = 0
+  while i < n_rl
+    rl_in.push((i.to_f32) - 128.0.to_f32)
+    i += 1
+  end
+
+  bri_opt = dev.create_buffer_f32(rl_in.as_slice, true)
+  bro_opt = dev.create_storage_buffer((n_rl * 4).to_u64, true)
+  p_rl_opt = dev.create_pipeline_from_builder(kernel_relu_f32_builder(64))
+  t.assert(bri_opt != nil and bro_opt != nil and p_rl_opt != nil, "relu GPU resources created")
+  if bri_opt == nil or bro_opt == nil or p_rl_opt == nil
+    return
+  end
+  bri = bri_opt
+  bro = bro_opt
+  p_rl = p_rl_opt
+  defer bri.destroy()
+  defer bro.destroy()
+  defer p_rl.destroy()
+
+  pk_rl = PushPacker.new()
+  _ = pk_rl.push_u32(n_rl.to_u32)
+  rl_bufs: Array[GpuBuffer] = [bri, bro]
+  t.assert(dev.dispatch(p_rl, rl_bufs.as_slice, pk_rl.as_slice(), div_ceil_u32(n_rl.to_u32, 64)), "relu dispatch ok")
+
+  out_rl = bro.download_f32(n_rl)
+  t.assert_eq_u64(out_rl.len.to_u64, n_rl.to_u64, "relu readback count")
+  i = 0
+  while i < n_rl
+    expected = rl_in[i]
+    if expected < 0.0.to_f32
+      expected = 0.0.to_f32
+    end
+    t.assert(abs_f32(out_rl[i] - expected) < 0.0001.to_f32, "relu numerical match")
+    i += 1
+  end
+
+  # ---- 4. gelu_f32 ----
+  gl_in: Array[F32] = [-2.0.to_f32, -1.0.to_f32, 0.0.to_f32, 1.0.to_f32, 3.0.to_f32]
+  bgi_opt = dev.create_buffer_f32(gl_in.as_slice, true)
+  bgo_opt = dev.create_storage_buffer((gl_in.len * 4).to_u64, true)
+  p_gl_opt = dev.create_pipeline_from_builder(kernel_gelu_f32_builder(64))
+  t.assert(bgi_opt != nil and bgo_opt != nil and p_gl_opt != nil, "gelu GPU resources created")
+  if bgi_opt == nil or bgo_opt == nil or p_gl_opt == nil
+    return
+  end
+  bgi = bgi_opt
+  bgo = bgo_opt
+  p_gl = p_gl_opt
+  defer bgi.destroy()
+  defer bgo.destroy()
+  defer p_gl.destroy()
+
+  pk_gl = PushPacker.new()
+  _ = pk_gl.push_u32(gl_in.len.to_u32)
+  gl_bufs: Array[GpuBuffer] = [bgi, bgo]
+  t.assert(dev.dispatch(p_gl, gl_bufs.as_slice, pk_gl.as_slice(), 1), "gelu dispatch ok")
+
+  out_gl = bgo.download_f32(gl_in.len)
+  t.assert_eq_u64(out_gl.len.to_u64, 5, "gelu readback count")
+  t.assert(abs_f32(out_gl[0] - (0.0.to_f32 - 0.0454.to_f32)) < 0.002.to_f32, "gelu(-2.0)")
+  t.assert(abs_f32(out_gl[1] - (0.0.to_f32 - 0.1588.to_f32)) < 0.002.to_f32, "gelu(-1.0)")
+  t.assert(abs_f32(out_gl[2]) < 0.0001.to_f32, "gelu(0.0)")
+  t.assert(abs_f32(out_gl[3] - 0.8412.to_f32) < 0.002.to_f32, "gelu(1.0)")
+  t.assert(abs_f32(out_gl[4] - 2.9964.to_f32) < 0.002.to_f32, "gelu(3.0)")
+end
+
+def test_live_gpu_matmul_reduce_and_atomics() -> Void
+  dev_opt = gpu_create_device()
+  if dev_opt == nil
+    return
+  end
+  dev = dev_opt
+  defer dev.destroy()
+
+  # ---- 5. Tiled 2D matmul_f32 (non-tile-multiple dimensions: 19 x 23 = (19 x 35) * (35 x 23)) ----
+  m: U32 = 19
+  n: U32 = 23
+  k: U32 = 35
+  mat_a = Array[F32].new()
+  mat_b = Array[F32].new()
+  r: U32 = 0
+  while r < m
+    c: U32 = 0
+    while c < k
+      mat_a.push((((r * 7 + c * 3) % 11).to_i32 - 5).to_f32 * 0.25.to_f32)
+      c += 1
+    end
+    r += 1
+  end
+  r = 0
+  while r < k
+    c: U32 = 0
+    while c < n
+      mat_b.push((((r * 5 + c * 2) % 9).to_i32 - 4).to_f32 * 0.25.to_f32)
+      c += 1
+    end
+    r += 1
+  end
+
+  bma_opt = dev.create_buffer_f32(mat_a.as_slice, true)
+  bmb_opt = dev.create_buffer_f32(mat_b.as_slice, true)
+  bmc_opt = dev.create_storage_buffer(((m * n).to_u64) * 4, true)
+  p_mm_opt = dev.create_pipeline_from_builder(kernel_matmul_f32_builder(16))
+  t.assert(bma_opt != nil and bmb_opt != nil and bmc_opt != nil and p_mm_opt != nil, "matmul GPU resources created")
+  if bma_opt == nil or bmb_opt == nil or bmc_opt == nil or p_mm_opt == nil
+    return
+  end
+  bma = bma_opt
+  bmb = bmb_opt
+  bmc = bmc_opt
+  p_mm = p_mm_opt
+  defer bma.destroy()
+  defer bmb.destroy()
+  defer bmc.destroy()
+  defer p_mm.destroy()
+
+  pk_mm = PushPacker.new()
+  _ = pk_mm.push_u32(m).push_u32(n).push_u32(k)
+  mm_bufs: Array[GpuBuffer] = [bma, bmb, bmc]
+  gx_mm = div_ceil_u32(n, 16)
+  gy_mm = div_ceil_u32(m, 16)
+  t.assert(dev.dispatch(p_mm, mm_bufs.as_slice, pk_mm.as_slice(), gx_mm, gy_mm, 1), "matmul dispatch ok")
+
+  out_c = bmc.download_f32((m * n).to_usize)
+  t.assert_eq_u64(out_c.len.to_u64, (m * n).to_u64, "matmul readback count")
+  r = 0
+  while r < m
+    c: U32 = 0
+    while c < n
+      acc: F32 = 0.0.to_f32
+      p: U32 = 0
+      while p < k
+        acc += mat_a[(r * k + p).to_usize] * mat_b[(p * n + c).to_usize]
+        p += 1
+      end
+      got = out_c[(r * n + c).to_usize]
+      t.assert(abs_f32(got - acc) < 0.002.to_f32, "matmul cell exact match")
+      c += 1
+    end
+    r += 1
+  end
+
+  # ---- 6. Two-pass reduce_sum_f32 in a single ComputeEncoder with explicit barrier ----
+  rn: U32 = 1000
+  r_in = Array[F32].new()
+  ri: U32 = 0
+  while ri < rn
+    r_in.push((ri + 1).to_f32)
+    ri += 1
+  end
+  groups = div_ceil_u32(rn, 64) # 16 workgroups
+
+  br_in_opt = dev.create_buffer_f32(r_in.as_slice, true)
+  br_part_opt = dev.create_storage_buffer((groups.to_u64) * 4, true)
+  br_fin_opt = dev.create_storage_buffer(4, true)
+  p_rd_opt = dev.create_pipeline_from_builder(kernel_reduce_sum_f32_builder(64))
+  t.assert(br_in_opt != nil and br_part_opt != nil and br_fin_opt != nil and p_rd_opt != nil, "reduce GPU resources created")
+  if br_in_opt == nil or br_part_opt == nil or br_fin_opt == nil or p_rd_opt == nil
+    return
+  end
+  br_in = br_in_opt
+  br_part = br_part_opt
+  br_fin = br_fin_opt
+  p_rd = p_rd_opt
+  defer br_in.destroy()
+  defer br_part.destroy()
+  defer br_fin.destroy()
+  defer p_rd.destroy()
+
+  enc_opt = dev.begin_compute()
+  t.assert(enc_opt != nil, "begin_compute encoder created")
+  if enc_opt == nil
+    return
+  end
+  enc = enc_opt
+
+  pk_r1 = PushPacker.new()
+  _ = pk_r1.push_u32(rn)
+  r1_bufs: Array[GpuBuffer] = [br_in, br_part]
+  t.assert(enc.dispatch(p_rd, r1_bufs.as_slice, pk_r1.as_slice(), groups), "reduce pass 1 recorded")
+  t.assert(enc.barrier(), "compute-to-compute memory barrier recorded")
+
+  pk_r2 = PushPacker.new()
+  _ = pk_r2.push_u32(groups)
+  r2_bufs: Array[GpuBuffer] = [br_part, br_fin]
+  t.assert(enc.dispatch(p_rd, r2_bufs.as_slice, pk_r2.as_slice(), 1), "reduce pass 2 recorded")
+  t.assert(enc.submit(), "two-pass reduce ComputeEncoder submitted")
+
+  fin_sum = br_fin.download_f32(1)
+  t.assert_eq_u64(fin_sum.len.to_u64, 1, "reduce readback count == 1")
+  # sum(1..1000) = 500500.0
+  t.assert(abs_f32(fin_sum[0] - 500500.0.to_f32) < 0.5.to_f32, "two-pass GPU reduce_sum exact match")
+
+  # ---- 7. Custom user-authored kernel with shared memory + bitwise + atomics ----
+  cn: U32 = 300
+  cmask: U32 = 0xA5A5
+  c_in = Array[U32].new()
+  ci: U32 = 0
+  while ci < cn
+    c_in.push(ci * 13 + 5)
+    ci += 1
+  end
+  c_zero_arr: StaticArray[U32, 1] = [0]
+
+  bci_opt = dev.create_buffer_u32(c_in.as_slice, true)
+  bco_opt = dev.create_storage_buffer((cn.to_u64) * 4, true)
+  bcc_opt = dev.create_buffer_u32(c_zero_arr.as_slice, true)
+  p_cu_opt = dev.create_pipeline_from_builder(build_custom_xor_atomic_kernel())
+  t.assert(bci_opt != nil and bco_opt != nil and bcc_opt != nil and p_cu_opt != nil, "custom atomic kernel resources created")
+  if bci_opt == nil or bco_opt == nil or bcc_opt == nil or p_cu_opt == nil
+    return
+  end
+  bci = bci_opt
+  bco = bco_opt
+  bcc = bcc_opt
+  p_cu = p_cu_opt
+  defer bci.destroy()
+  defer bco.destroy()
+  defer bcc.destroy()
+  defer p_cu.destroy()
+
+  pk_cu = PushPacker.new()
+  _ = pk_cu.push_u32(cn).push_u32(cmask)
+  cu_bufs: Array[GpuBuffer] = [bci, bco, bcc]
+  t.assert(dev.dispatch(p_cu, cu_bufs.as_slice, pk_cu.as_slice(), div_ceil_u32(cn, 32)), "custom kernel dispatch ok")
+
+  cu_out = bco.download_u32(cn.to_usize)
+  cu_cnt = bcc.download_u32(1)
+  t.assert_eq_u64(cu_out.len.to_u64, cn.to_u64, "custom kernel output len")
+  t.assert_eq_u64(cu_cnt[0].to_u64, cn.to_u64, "custom kernel atomic counter == 300")
+  ci = 0
+  while ci < cn
+    exp_u = (c_in[ci.to_usize] ^ cmask) + 7
+    t.assert_eq_u64(cu_out[ci.to_usize].to_u64, exp_u.to_u64, "custom kernel output value match")
+    ci += 1
+  end
+end

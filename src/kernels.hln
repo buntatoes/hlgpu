@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 buntatoes
+#
+# Built-in GPU compute kernel library constructed with KernelBuilder:
+#   - vec_add_f32:    out[i] = a[i] + b[i]
+#   - saxpy_f32:      y[i]   = alpha * x[i] + y[i]
+#   - relu_f32:       out[i] = max(0.0, x[i])
+#   - gelu_f32:       out[i] = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+#   - matmul_f32:     C[M x N] = A[M x K] * B[K x N] (tiled with shared memory)
+#   - reduce_sum_f32: parallel workgroup tree reduction into per-workgroup partial sums
+
+import "kernel"
+
+# out[i] = a[i] + b[i]
+# Bindings: 0=a (F32), 1=b (F32), 2=out (F32). Push constants: n (U32).
+def kernel_vec_add_f32_builder(local_x: U32 = 64) -> KernelBuilder
+  kb = KernelBuilder.new(local_x, 1, 1)
+  buf_a = kb.storage_buffer_f32(0)
+  buf_b = kb.storage_buffer_f32(1)
+  buf_out = kb.storage_buffer_f32(2)
+  p_n = kb.push_u32()
+
+  gid = kb.global_id_x()
+  n = kb.load_push(p_n)
+
+  kb.begin_if(kb.lt(gid, n))
+  va = kb.load_buffer(buf_a, gid)
+  vb = kb.load_buffer(buf_b, gid)
+  kb.store_buffer(buf_out, gid, kb.add(va, vb))
+  kb.end_if()
+  kb
+end
+
+def kernel_vec_add_f32(local_x: U32 = 64) -> Array[U32]
+  kernel_vec_add_f32_builder(local_x).build()
+end
+
+# y[i] = alpha * x[i] + y[i]
+# Bindings: 0=x (F32), 1=y (F32, in-place). Push constants: n (U32), alpha (F32).
+def kernel_saxpy_f32_builder(local_x: U32 = 64) -> KernelBuilder
+  kb = KernelBuilder.new(local_x, 1, 1)
+  buf_x = kb.storage_buffer_f32(0)
+  buf_y = kb.storage_buffer_f32(1)
+  p_n = kb.push_u32()
+  p_alpha = kb.push_f32()
+
+  gid = kb.global_id_x()
+  n = kb.load_push(p_n)
+  alpha = kb.load_push(p_alpha)
+
+  kb.begin_if(kb.lt(gid, n))
+  vx = kb.load_buffer(buf_x, gid)
+  vy = kb.load_buffer(buf_y, gid)
+  kb.store_buffer(buf_y, gid, kb.fma(alpha, vx, vy))
+  kb.end_if()
+  kb
+end
+
+def kernel_saxpy_f32(local_x: U32 = 64) -> Array[U32]
+  kernel_saxpy_f32_builder(local_x).build()
+end
+
+# out[i] = max(0.0, inp[i])
+# Bindings: 0=inp (F32), 1=out (F32). Push constants: n (U32).
+def kernel_relu_f32_builder(local_x: U32 = 64) -> KernelBuilder
+  kb = KernelBuilder.new(local_x, 1, 1)
+  buf_in = kb.storage_buffer_f32(0)
+  buf_out = kb.storage_buffer_f32(1)
+  p_n = kb.push_u32()
+
+  gid = kb.global_id_x()
+  n = kb.load_push(p_n)
+  zero_f = kb.const_f32(0.0.to_f32)
+
+  kb.begin_if(kb.lt(gid, n))
+  vx = kb.load_buffer(buf_in, gid)
+  kb.store_buffer(buf_out, gid, kb.fmax(vx, zero_f))
+  kb.end_if()
+  kb
+end
+
+def kernel_relu_f32(local_x: U32 = 64) -> Array[U32]
+  kernel_relu_f32_builder(local_x).build()
+end
+
+# out[i] = 0.5 * x * (1.0 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+# Bindings: 0=inp (F32), 1=out (F32). Push constants: n (U32).
+def kernel_gelu_f32_builder(local_x: U32 = 64) -> KernelBuilder
+  kb = KernelBuilder.new(local_x, 1, 1)
+  buf_in = kb.storage_buffer_f32(0)
+  buf_out = kb.storage_buffer_f32(1)
+  p_n = kb.push_u32()
+
+  gid = kb.global_id_x()
+  n = kb.load_push(p_n)
+  c_half = kb.const_f32(0.5.to_f32)
+  c_one = kb.const_f32(1.0.to_f32)
+  c_coeff = kb.const_f32(0.044715.to_f32)
+  c_scale = kb.const_f32(0.7978845608.to_f32)
+
+  kb.begin_if(kb.lt(gid, n))
+  x = kb.load_buffer(buf_in, gid)
+  x2 = kb.mul(x, x)
+  x3 = kb.mul(x2, x)
+  inner = kb.mul(c_scale, kb.fma(c_coeff, x3, x))
+  th = kb.tanh(inner)
+  res = kb.mul(kb.mul(c_half, x), kb.add(c_one, th))
+  kb.store_buffer(buf_out, gid, res)
+  kb.end_if()
+  kb
+end
+
+def kernel_gelu_f32(local_x: U32 = 64) -> Array[U32]
+  kernel_gelu_f32_builder(local_x).build()
+end
+
+# Tiled 2D matrix multiplication: C[M x N] = A[M x K] * B[K x N] (row-major).
+# Workgroup size: (tile, tile, 1). Dispatch: (ceil(N/tile), ceil(M/tile), 1).
+# Bindings: 0=A (F32), 1=B (F32), 2=C (F32). Push constants: m (U32), n (U32), k (U32).
+def kernel_matmul_f32_builder(tile: U32 = 16) -> KernelBuilder
+  eff_tile = tile
+  if eff_tile == 0
+    eff_tile = 16
+  end
+  kb = KernelBuilder.new(eff_tile, eff_tile, 1)
+  buf_a = kb.storage_buffer_f32(0)
+  buf_b = kb.storage_buffer_f32(1)
+  buf_c = kb.storage_buffer_f32(2)
+  p_m = kb.push_u32()
+  p_n = kb.push_u32()
+  p_k = kb.push_u32()
+
+  tile_elems = eff_tile * eff_tile
+  tile_a = kb.shared_array_f32(tile_elems)
+  tile_b = kb.shared_array_f32(tile_elems)
+
+  m = kb.load_push(p_m)
+  n = kb.load_push(p_n)
+  k = kb.load_push(p_k)
+
+  c_tile = kb.const_u32(eff_tile)
+  c_tile_m1 = kb.const_u32(eff_tile - 1)
+  c_one = kb.const_u32(1)
+  c_zero_f = kb.const_f32(0.0.to_f32)
+
+  lx = kb.local_id_x()
+  ly = kb.local_id_y()
+  col = kb.global_id_x()
+  row = kb.global_id_y()
+
+  sh_idx = kb.add(kb.mul(ly, c_tile), lx)
+  num_tiles = kb.div(kb.add(k, c_tile_m1), c_tile)
+
+  acc = kb.local_f32(0.0.to_f32)
+  t_var = kb.local_u32(0)
+
+  kb.begin_loop()
+  t = kb.load_local(t_var)
+  kb.loop_break_if(kb.ge(t, num_tiles))
+
+  t_base = kb.mul(t, c_tile)
+
+  # Cooperatively load tile of A[row, t_base + lx]
+  a_col = kb.add(t_base, lx)
+  a_in = kb.log_and(kb.lt(row, m), kb.lt(a_col, k))
+  kb.begin_if(a_in)
+  a_idx = kb.add(kb.mul(row, k), a_col)
+  kb.store_shared(tile_a, sh_idx, kb.load_buffer(buf_a, a_idx))
+  kb.begin_else()
+  kb.store_shared(tile_a, sh_idx, c_zero_f)
+  kb.end_if()
+
+  # Cooperatively load tile of B[t_base + ly, col]
+  b_row = kb.add(t_base, ly)
+  b_in = kb.log_and(kb.lt(b_row, k), kb.lt(col, n))
+  kb.begin_if(b_in)
+  b_idx = kb.add(kb.mul(b_row, n), col)
+  kb.store_shared(tile_b, sh_idx, kb.load_buffer(buf_b, b_idx))
+  kb.begin_else()
+  kb.store_shared(tile_b, sh_idx, c_zero_f)
+  kb.end_if()
+
+  kb.barrier()
+
+  # Accumulate dot product across tile dimension
+  j_var = kb.local_u32(0)
+  kb.begin_loop()
+  j = kb.load_local(j_var)
+  kb.loop_break_if(kb.ge(j, c_tile))
+  va = kb.load_shared(tile_a, kb.add(kb.mul(ly, c_tile), j))
+  vb = kb.load_shared(tile_b, kb.add(kb.mul(j, c_tile), lx))
+  cur = kb.load_local(acc)
+  kb.store_local(acc, kb.fma(va, vb, cur))
+  kb.store_local(j_var, kb.add(j, c_one))
+  kb.end_loop()
+
+  kb.barrier()
+
+  kb.store_local(t_var, kb.add(t, c_one))
+  kb.end_loop()
+
+  out_in = kb.log_and(kb.lt(row, m), kb.lt(col, n))
+  kb.begin_if(out_in)
+  c_idx = kb.add(kb.mul(row, n), col)
+  kb.store_buffer(buf_c, c_idx, kb.load_local(acc))
+  kb.end_if()
+  kb
+end
+
+def kernel_matmul_f32(tile: U32 = 16) -> Array[U32]
+  kernel_matmul_f32_builder(tile).build()
+end
+
+# Parallel workgroup shared-memory tree sum reduction.
+# Each workgroup reduces up to local_x elements into out[workgroup_id_x].
+# local_x must be a power of two (default 64).
+# Bindings: 0=inp (F32), 1=out (F32). Push constants: n (U32).
+def kernel_reduce_sum_f32_builder(local_x: U32 = 64) -> KernelBuilder
+  eff_lx = local_x
+  if eff_lx < 2
+    eff_lx = 64
+  end
+  kb = KernelBuilder.new(eff_lx, 1, 1)
+  buf_in = kb.storage_buffer_f32(0)
+  buf_out = kb.storage_buffer_f32(1)
+  p_n = kb.push_u32()
+
+  sdata = kb.shared_array_f32(eff_lx)
+
+  n = kb.load_push(p_n)
+  gid = kb.global_id_x()
+  lid = kb.local_id_x()
+  wid = kb.workgroup_id_x()
+  c_zero_f = kb.const_f32(0.0.to_f32)
+  c_zero_u = kb.const_u32(0)
+  c_one_u = kb.const_u32(1)
+
+  kb.begin_if(kb.lt(gid, n))
+  kb.store_shared(sdata, lid, kb.load_buffer(buf_in, gid))
+  kb.begin_else()
+  kb.store_shared(sdata, lid, c_zero_f)
+  kb.end_if()
+
+  kb.barrier()
+
+  stride_var = kb.local_u32(eff_lx >> 1)
+  kb.begin_loop()
+  stride = kb.load_local(stride_var)
+  kb.loop_break_if(kb.eq(stride, c_zero_u))
+
+  kb.begin_if(kb.lt(lid, stride))
+  v0 = kb.load_shared(sdata, lid)
+  v1 = kb.load_shared(sdata, kb.add(lid, stride))
+  kb.store_shared(sdata, lid, kb.add(v0, v1))
+  kb.end_if()
+
+  kb.barrier()
+
+  kb.store_local(stride_var, kb.shr(stride, c_one_u))
+  kb.end_loop()
+
+  kb.begin_if(kb.eq(lid, c_zero_u))
+  kb.store_buffer(buf_out, wid, kb.load_shared(sdata, c_zero_u))
+  kb.end_if()
+  kb
+end
+
+def kernel_reduce_sum_f32(local_x: U32 = 64) -> Array[U32]
+  kernel_reduce_sum_f32_builder(local_x).build()
+end

@@ -1,0 +1,855 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 buntatoes
+#
+# High-level Vulkan GPU compute runtime: GpuDevice, GpuBuffer, ComputePipeline,
+# ComputeEncoder, and PushPacker.
+
+import "kernel"
+import "vk_compute"
+
+struct GpuDeviceInfo
+  name: String
+  vendor_id: U32
+  device_id: U32
+  device_type: U32
+  device_type_name: String
+  api_major: U32
+  api_minor: U32
+  api_patch: U32
+  vram_bytes: U64
+  max_storage_buffer_range: U32
+  max_push_constants_size: U32
+  max_compute_shared_memory_size: U32
+  max_workgroup_count_x: U32
+  max_workgroup_count_y: U32
+  max_workgroup_count_z: U32
+  max_workgroup_invocations: U32
+  max_workgroup_size_x: U32
+  max_workgroup_size_y: U32
+  max_workgroup_size_z: U32
+  non_coherent_atom_size: U64
+  compute_queue_family: U32
+end
+
+@[nogc]
+def div_ceil_u32(total: U32, group_size: U32) -> U32
+  if total == 0
+    return 0
+  end
+  if group_size == 0
+    return total
+  end
+  (total + group_size - 1) / group_size
+end
+
+def gpu_device_type_label(dtype: U32) -> String
+  if dtype == 2
+    return "Discrete GPU"
+  elsif dtype == 1
+    return "Integrated GPU"
+  elsif dtype == 3
+    return "Virtual GPU"
+  elsif dtype == 4
+    return "CPU"
+  end
+  "Other"
+end
+
+# Little-endian byte packer for Vulkan compute push constants.
+class PushPacker
+  bytes: Array[U8]
+
+  def initialize()
+    @bytes = Array[U8].new()
+  end
+
+  def clear() -> Void
+    @bytes = Array[U8].new()
+  end
+
+  def len() -> Usize
+    @bytes.len
+  end
+
+  def push_u32(v: U32) -> PushPacker
+    @bytes.push((v & 0xFF).to_u8)
+    @bytes.push(((v >> 8) & 0xFF).to_u8)
+    @bytes.push(((v >> 16) & 0xFF).to_u8)
+    @bytes.push(((v >> 24) & 0xFF).to_u8)
+    self
+  end
+
+  def push_i32(v: I32) -> PushPacker
+    self.push_u32(bitcast[U32](v))
+  end
+
+  def push_f32(v: F32) -> PushPacker
+    self.push_u32(bitcast[U32](v))
+  end
+
+  def as_slice() -> Slice[U8]
+    @bytes.as_slice
+  end
+end
+
+class GpuBuffer
+  ctx: Ptr[VkComputeCtx]?
+  handle: VkBufferHandle
+  alive: Bool
+
+  def initialize(@ctx: Ptr[VkComputeCtx]?, @handle: VkBufferHandle)
+    @alive = @ctx != nil and @handle.buffer != 0
+  end
+
+  def is_valid() -> Bool
+    @alive and @ctx != nil and @handle.buffer != 0
+  end
+
+  def size_bytes() -> U64
+    @handle.size
+  end
+
+  def is_host_visible() -> Bool
+    @handle.host_visible
+  end
+
+  def is_host_coherent() -> Bool
+    @handle.host_coherent
+  end
+
+  def raw_vk_buffer() -> U64
+    @handle.buffer
+  end
+
+  def upload_bytes(data: Slice[U8]) -> Bool
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return false
+    end
+    if data.len == 0
+      return true
+    end
+    n_bytes = data.len.to_u64
+    if n_bytes > @handle.size
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+
+    if @handle.host_visible
+      h = @handle
+      return vkc_map_write(ctx, &h, data.ptr, n_bytes)
+    end
+
+    # Device-local buffer: stage through a temporary host-visible transfer buffer
+    stg = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_src, true, false, &stg)
+      return false
+    end
+    ok = vkc_map_write(ctx, &stg, data.ptr, n_bytes)
+    if ok
+      ok = vkc_copy_buffer_sync(ctx, stg.buffer, @handle.buffer, n_bytes)
+    end
+    vkc_destroy_buffer(ctx, &stg)
+    ok
+  end
+
+  def download_bytes(dst: Slice[U8]) -> Bool
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return false
+    end
+    if dst.len == 0
+      return true
+    end
+    n_bytes = dst.len.to_u64
+    if n_bytes > @handle.size
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+
+    if @handle.host_visible
+      h = @handle
+      return vkc_map_read(ctx, &h, dst.ptr, n_bytes)
+    end
+
+    # Device-local buffer: copy into a temporary host-cached readback staging buffer
+    stg = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_dst, true, true, &stg)
+      return false
+    end
+    ok = vkc_copy_buffer_sync(ctx, @handle.buffer, stg.buffer, n_bytes)
+    if ok
+      ok = vkc_map_read(ctx, &stg, dst.ptr, n_bytes)
+    end
+    vkc_destroy_buffer(ctx, &stg)
+    ok
+  end
+
+  def upload_f32(values: Slice[F32]) -> Bool
+    if values.len == 0
+      return true
+    end
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return false
+    end
+    n_bytes = (values.len * 4).to_u64
+    if n_bytes > @handle.size
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    src_bytes = bitcast[Ptr[U8]](values.ptr)
+
+    if @handle.host_visible
+      h = @handle
+      return vkc_map_write(ctx, &h, src_bytes, n_bytes)
+    end
+    stg = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_src, true, false, &stg)
+      return false
+    end
+    ok = vkc_map_write(ctx, &stg, src_bytes, n_bytes)
+    if ok
+      ok = vkc_copy_buffer_sync(ctx, stg.buffer, @handle.buffer, n_bytes)
+    end
+    vkc_destroy_buffer(ctx, &stg)
+    ok
+  end
+
+  def download_f32_into(dst: Slice[F32]) -> Bool
+    if dst.len == 0
+      return true
+    end
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return false
+    end
+    n_bytes = (dst.len * 4).to_u64
+    if n_bytes > @handle.size
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    dst_bytes = bitcast[Ptr[U8]](dst.ptr)
+
+    if @handle.host_visible
+      h = @handle
+      return vkc_map_read(ctx, &h, dst_bytes, n_bytes)
+    end
+    stg = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_dst, true, true, &stg)
+      return false
+    end
+    ok = vkc_copy_buffer_sync(ctx, @handle.buffer, stg.buffer, n_bytes)
+    if ok
+      ok = vkc_map_read(ctx, &stg, dst_bytes, n_bytes)
+    end
+    vkc_destroy_buffer(ctx, &stg)
+    ok
+  end
+
+  def download_f32(count: Usize) -> Array[F32]
+    out = Array[F32].new()
+    if count == 0
+      return out
+    end
+    raw_opt = vkc_calloc(count, 4)
+    if raw_opt == nil
+      return out
+    end
+    raw: Ptr[U8] = raw_opt
+    defer vkc_free(raw_opt)
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return out
+    end
+    n_bytes = (count * 4).to_u64
+    if n_bytes > @handle.size
+      return out
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    ok = false
+    if @handle.host_visible
+      h = @handle
+      ok = vkc_map_read(ctx, &h, raw, n_bytes)
+    else
+      stg = VkBufferHandle.zero()
+      if vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_dst, true, true, &stg)
+        ok = vkc_copy_buffer_sync(ctx, @handle.buffer, stg.buffer, n_bytes)
+        if ok
+          ok = vkc_map_read(ctx, &stg, raw, n_bytes)
+        end
+        vkc_destroy_buffer(ctx, &stg)
+      end
+    end
+    if ok
+      f_ptr = bitcast[Ptr[F32]](raw)
+      i: Usize = 0
+      while i < count
+        out.push(f_ptr[i])
+        i += 1
+      end
+    end
+    out
+  end
+
+  def upload_u32(values: Slice[U32]) -> Bool
+    if values.len == 0
+      return true
+    end
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return false
+    end
+    n_bytes = (values.len * 4).to_u64
+    if n_bytes > @handle.size
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    src_bytes = bitcast[Ptr[U8]](values.ptr)
+
+    if @handle.host_visible
+      h = @handle
+      return vkc_map_write(ctx, &h, src_bytes, n_bytes)
+    end
+    stg = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_src, true, false, &stg)
+      return false
+    end
+    ok = vkc_map_write(ctx, &stg, src_bytes, n_bytes)
+    if ok
+      ok = vkc_copy_buffer_sync(ctx, stg.buffer, @handle.buffer, n_bytes)
+    end
+    vkc_destroy_buffer(ctx, &stg)
+    ok
+  end
+
+  def download_u32_into(dst: Slice[U32]) -> Bool
+    if dst.len == 0
+      return true
+    end
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return false
+    end
+    n_bytes = (dst.len * 4).to_u64
+    if n_bytes > @handle.size
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    dst_bytes = bitcast[Ptr[U8]](dst.ptr)
+
+    if @handle.host_visible
+      h = @handle
+      return vkc_map_read(ctx, &h, dst_bytes, n_bytes)
+    end
+    stg = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_dst, true, true, &stg)
+      return false
+    end
+    ok = vkc_copy_buffer_sync(ctx, @handle.buffer, stg.buffer, n_bytes)
+    if ok
+      ok = vkc_map_read(ctx, &stg, dst_bytes, n_bytes)
+    end
+    vkc_destroy_buffer(ctx, &stg)
+    ok
+  end
+
+  def download_u32(count: Usize) -> Array[U32]
+    out = Array[U32].new()
+    if count == 0
+      return out
+    end
+    raw_opt = vkc_calloc(count, 4)
+    if raw_opt == nil
+      return out
+    end
+    raw: Ptr[U8] = raw_opt
+    defer vkc_free(raw_opt)
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return out
+    end
+    n_bytes = (count * 4).to_u64
+    if n_bytes > @handle.size
+      return out
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    ok = false
+    if @handle.host_visible
+      h = @handle
+      ok = vkc_map_read(ctx, &h, raw, n_bytes)
+    else
+      stg = VkBufferHandle.zero()
+      if vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_dst, true, true, &stg)
+        ok = vkc_copy_buffer_sync(ctx, @handle.buffer, stg.buffer, n_bytes)
+        if ok
+          ok = vkc_map_read(ctx, &stg, raw, n_bytes)
+        end
+        vkc_destroy_buffer(ctx, &stg)
+      end
+    end
+    if ok
+      u_ptr = bitcast[Ptr[U32]](raw)
+      i: Usize = 0
+      while i < count
+        out.push(u_ptr[i])
+        i += 1
+      end
+    end
+    out
+  end
+
+  def upload_i32(values: Slice[I32]) -> Bool
+    if values.len == 0
+      return true
+    end
+    ctx_opt = @ctx
+    if !@alive or ctx_opt == nil
+      return false
+    end
+    n_bytes = (values.len * 4).to_u64
+    if n_bytes > @handle.size
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    src_bytes = bitcast[Ptr[U8]](values.ptr)
+
+    if @handle.host_visible
+      h = @handle
+      return vkc_map_write(ctx, &h, src_bytes, n_bytes)
+    end
+    stg = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, n_bytes, vk_compute.vkc_buf_usage_transfer_src, true, false, &stg)
+      return false
+    end
+    ok = vkc_map_write(ctx, &stg, src_bytes, n_bytes)
+    if ok
+      ok = vkc_copy_buffer_sync(ctx, stg.buffer, @handle.buffer, n_bytes)
+    end
+    vkc_destroy_buffer(ctx, &stg)
+    ok
+  end
+
+  def download_i32(count: Usize) -> Array[I32]
+    out = Array[I32].new()
+    u = self.download_u32(count)
+    i: Usize = 0
+    while i < u.len
+      out.push(bitcast[I32](u[i]))
+      i += 1
+    end
+    out
+  end
+
+  def destroy() -> Void
+    if !@alive
+      return
+    end
+    ctx_opt = @ctx
+    if ctx_opt != nil
+      ctx: Ptr[VkComputeCtx] = ctx_opt
+      h = @handle
+      vkc_destroy_buffer(ctx, &h)
+      @handle = h
+    end
+    @alive = false
+    @ctx = nil
+  end
+end
+
+class ComputePipeline
+  ctx: Ptr[VkComputeCtx]?
+  handle: VkPipelineHandle
+  alive: Bool
+
+  def initialize(@ctx: Ptr[VkComputeCtx]?, @handle: VkPipelineHandle)
+    @alive = @ctx != nil and @handle.pipeline != 0
+  end
+
+  def is_valid() -> Bool
+    @alive and @ctx != nil and @handle.pipeline != 0
+  end
+
+  def binding_count() -> U32
+    @handle.binding_count
+  end
+
+  def push_bytes() -> U32
+    @handle.push_bytes
+  end
+
+  def raw_handle() -> VkPipelineHandle
+    @handle
+  end
+
+  def destroy() -> Void
+    if !@alive
+      return
+    end
+    ctx_opt = @ctx
+    if ctx_opt != nil
+      ctx: Ptr[VkComputeCtx] = ctx_opt
+      h = @handle
+      vkc_destroy_pipeline(ctx, &h)
+      @handle = h
+    end
+    @alive = false
+    @ctx = nil
+  end
+end
+
+struct BoundDescSet
+  pool: U64
+  set: U64
+end
+
+# Multi-pass compute command encoder with explicit barriers and fence sync.
+class ComputeEncoder
+  ctx: Ptr[VkComputeCtx]?
+  recording: Bool
+  bound_sets: Array[BoundDescSet]
+
+  def initialize(@ctx: Ptr[VkComputeCtx]?, @recording: Bool)
+    @bound_sets = Array[BoundDescSet].new()
+  end
+
+  def release_sets() -> Void
+    ctx_opt = @ctx
+    if ctx_opt == nil
+      @bound_sets = Array[BoundDescSet].new()
+      return
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    i: Usize = 0
+    while i < @bound_sets.len
+      bs = @bound_sets[i]
+      vkc_free_desc_set(ctx, bs.pool, bs.set)
+      i += 1
+    end
+    @bound_sets = Array[BoundDescSet].new()
+  end
+
+  def dispatch(
+    pipe: ComputePipeline,
+    buffers: Slice[GpuBuffer],
+    push_bytes: Slice[U8],
+    gx: U32,
+    gy: U32 = 1,
+    gz: U32 = 1
+  ) -> Bool
+    ctx_opt = @ctx
+    if !@recording or ctx_opt == nil or !pipe.is_valid()
+      return false
+    end
+    if buffers.len > vk_compute.vkc_max_bindings.to_usize
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+
+    buf_handles = StaticArray[U64, 32].zero()
+    buf_sizes = StaticArray[U64, 32].zero()
+    i: Usize = 0
+    while i < buffers.len
+      if !buffers[i].is_valid()
+        return false
+      end
+      buf_handles[i] = buffers[i].raw_vk_buffer()
+      buf_sizes[i] = buffers[i].size_bytes()
+      i += 1
+    end
+
+    ph = pipe.raw_handle()
+    dset: U64 = 0
+    if !vkc_alloc_and_bind_desc_set(ctx, &ph, &buf_handles[0], &buf_sizes[0], buffers.len.to_u32, &dset)
+      return false
+    end
+    @bound_sets.push(BoundDescSet.new(ph.desc_pool, dset))
+
+    push_ptr: Ptr[U8]? = nil
+    if push_bytes.len > 0
+      push_ptr = push_bytes.ptr
+    end
+    vkc_cmd_dispatch_pass(ctx, &ph, dset, push_ptr, push_bytes.len.to_u32, gx, gy, gz)
+  end
+
+  def barrier() -> Bool
+    ctx_opt = @ctx
+    if !@recording or ctx_opt == nil
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    vkc_cmd_compute_barrier(ctx)
+  end
+
+  def transfer_to_compute_barrier() -> Bool
+    ctx_opt = @ctx
+    if !@recording or ctx_opt == nil
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    vkc_cmd_memory_barrier(
+      ctx,
+      vk_compute.vkc_stage_transfer,
+      vk_compute.vkc_stage_compute,
+      vk_compute.vkc_access_transfer_write,
+      vk_compute.vkc_access_shader_read | vk_compute.vkc_access_shader_write
+    )
+  end
+
+  def compute_to_transfer_barrier() -> Bool
+    ctx_opt = @ctx
+    if !@recording or ctx_opt == nil
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    vkc_cmd_memory_barrier(
+      ctx,
+      vk_compute.vkc_stage_compute,
+      vk_compute.vkc_stage_transfer,
+      vk_compute.vkc_access_shader_write,
+      vk_compute.vkc_access_transfer_read
+    )
+  end
+
+  def copy_buffer(
+    src: GpuBuffer,
+    dst: GpuBuffer,
+    bytes: U64,
+    src_offset: U64 = 0,
+    dst_offset: U64 = 0
+  ) -> Bool
+    ctx_opt = @ctx
+    if !@recording or ctx_opt == nil or !src.is_valid() or !dst.is_valid()
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    vkc_cmd_copy_buffer(ctx, src.raw_vk_buffer(), dst.raw_vk_buffer(), src_offset, dst_offset, bytes)
+  end
+
+  def submit() -> Bool
+    ctx_opt = @ctx
+    if !@recording or ctx_opt == nil
+      self.release_sets()
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    @recording = false
+    ok = vkc_cmd_end_and_submit(ctx)
+    self.release_sets()
+    ok
+  end
+end
+
+class GpuDevice
+  ctx: Ptr[VkComputeCtx]?
+  valid: Bool
+
+  def initialize(device_index: I32 = -1)
+    @ctx = nil
+    @valid = false
+    raw_opt = vkc_calloc(1, sizeof[VkComputeCtx]())
+    if raw_opt == nil
+      return
+    end
+    c = bitcast[Ptr[VkComputeCtx]](raw_opt)
+    if vkc_init(c, device_index)
+      @ctx = c
+      @valid = true
+    else
+      vkc_free(raw_opt)
+    end
+  end
+
+  def is_valid() -> Bool
+    @valid and @ctx != nil
+  end
+
+  def info() -> GpuDeviceInfo
+    ctx_opt = @ctx
+    if !@valid or ctx_opt == nil
+      return GpuDeviceInfo.new("", 0, 0, 0, "Unavailable", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    name_str = String.from_bytes(&ctx.props.device_name[0], ctx.props.device_name_len)
+    GpuDeviceInfo.new(
+      name_str,
+      ctx.props.vendor_id,
+      ctx.props.device_id,
+      ctx.props.device_type,
+      gpu_device_type_label(ctx.props.device_type),
+      ctx.props.api_major,
+      ctx.props.api_minor,
+      ctx.props.api_patch,
+      ctx.props.device_local_bytes,
+      ctx.props.max_storage_buffer_range,
+      ctx.props.max_push_constants_size,
+      ctx.props.max_compute_shared_memory_size,
+      ctx.props.max_workgroup_count_x,
+      ctx.props.max_workgroup_count_y,
+      ctx.props.max_workgroup_count_z,
+      ctx.props.max_workgroup_invocations,
+      ctx.props.max_workgroup_size_x,
+      ctx.props.max_workgroup_size_y,
+      ctx.props.max_workgroup_size_z,
+      ctx.props.non_coherent_atom_size,
+      ctx.props.compute_queue_family
+    )
+  end
+
+  def create_storage_buffer(bytes: U64, host_visible: Bool = true) -> GpuBuffer?
+    ctx_opt = @ctx
+    if !@valid or ctx_opt == nil
+      return nil
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    h = VkBufferHandle.zero()
+    if !vkc_create_buffer(ctx, bytes, vk_compute.vkc_buf_usage_storage_rw, host_visible, false, &h)
+      return nil
+    end
+    GpuBuffer.new(ctx, h)
+  end
+
+  def create_buffer_f32(values: Slice[F32], host_visible: Bool = true) -> GpuBuffer?
+    n_bytes = (values.len * 4).to_u64
+    if n_bytes == 0
+      n_bytes = 4
+    end
+    buf_opt = self.create_storage_buffer(n_bytes, host_visible)
+    if buf_opt == nil
+      return nil
+    end
+    buf = buf_opt
+    if values.len > 0 and !buf.upload_f32(values)
+      buf.destroy()
+      return nil
+    end
+    buf
+  end
+
+  def create_buffer_u32(values: Slice[U32], host_visible: Bool = true) -> GpuBuffer?
+    n_bytes = (values.len * 4).to_u64
+    if n_bytes == 0
+      n_bytes = 4
+    end
+    buf_opt = self.create_storage_buffer(n_bytes, host_visible)
+    if buf_opt == nil
+      return nil
+    end
+    buf = buf_opt
+    if values.len > 0 and !buf.upload_u32(values)
+      buf.destroy()
+      return nil
+    end
+    buf
+  end
+
+  def create_buffer_i32(values: Slice[I32], host_visible: Bool = true) -> GpuBuffer?
+    n_bytes = (values.len * 4).to_u64
+    if n_bytes == 0
+      n_bytes = 4
+    end
+    buf_opt = self.create_storage_buffer(n_bytes, host_visible)
+    if buf_opt == nil
+      return nil
+    end
+    buf = buf_opt
+    if values.len > 0 and !buf.upload_i32(values)
+      buf.destroy()
+      return nil
+    end
+    buf
+  end
+
+  def create_pipeline(spv_words: Slice[U32], binding_count: U32, push_bytes: U32 = 0) -> ComputePipeline?
+    ctx_opt = @ctx
+    if !@valid or ctx_opt == nil or spv_words.len < 5
+      return nil
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    ph = VkPipelineHandle.zero()
+    if !vkc_create_pipeline(ctx, spv_words.ptr, spv_words.len, binding_count, push_bytes, &ph)
+      return nil
+    end
+    ComputePipeline.new(ctx, ph)
+  end
+
+  def create_pipeline_from_builder(kb: KernelBuilder) -> ComputePipeline?
+    words = kb.build()
+    self.create_pipeline(words.as_slice, kb.storage_buffer_count(), kb.push_constant_bytes())
+  end
+
+  def copy_buffer(src: GpuBuffer, dst: GpuBuffer, bytes: U64) -> Bool
+    ctx_opt = @ctx
+    if !@valid or ctx_opt == nil or !src.is_valid() or !dst.is_valid()
+      return false
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    vkc_copy_buffer_sync(ctx, src.raw_vk_buffer(), dst.raw_vk_buffer(), bytes)
+  end
+
+  def begin_compute() -> ComputeEncoder?
+    ctx_opt = @ctx
+    if !@valid or ctx_opt == nil
+      return nil
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    if !vkc_cmd_begin(ctx)
+      return nil
+    end
+    ComputeEncoder.new(ctx, true)
+  end
+
+  def dispatch(
+    pipe: ComputePipeline,
+    buffers: Slice[GpuBuffer],
+    push_bytes: Slice[U8],
+    gx: U32,
+    gy: U32 = 1,
+    gz: U32 = 1
+  ) -> Bool
+    enc_opt = self.begin_compute()
+    if enc_opt == nil
+      return false
+    end
+    enc = enc_opt
+    if !enc.dispatch(pipe, buffers, push_bytes, gx, gy, gz)
+      enc.release_sets()
+      return false
+    end
+    enc.submit()
+  end
+
+  def wait_idle() -> Void
+    ctx_opt = @ctx
+    if !@valid or ctx_opt == nil
+      return
+    end
+    ctx: Ptr[VkComputeCtx] = ctx_opt
+    dev_opt = ctx.device
+    wi_opt = ctx.fn_device_wait_idle
+    if dev_opt != nil and wi_opt != nil
+      wi = bitcast[@[nogc] Fn(Ptr[U8]) -> I32](wi_opt)
+      _ = wi(dev_opt)
+    end
+  end
+
+  def destroy() -> Void
+    ctx_opt = @ctx
+    if ctx_opt != nil
+      ctx: Ptr[VkComputeCtx] = ctx_opt
+      vkc_destroy(ctx)
+      vkc_free(bitcast[Ptr[U8]](ctx))
+      @ctx = nil
+    end
+    @valid = false
+  end
+end
+
+# Create and initialize a Vulkan compute device, returning nil if no Vulkan GPU/ICD is available.
+def gpu_create_device(device_index: I32 = -1) -> GpuDevice?
+  dev = GpuDevice.new(device_index)
+  if !dev.is_valid()
+    return nil
+  end
+  dev
+end
