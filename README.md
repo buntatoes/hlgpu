@@ -6,6 +6,9 @@
 
 GPU compute runtime and SPIR-V kernel builder for the H programming language.
 
+> [!NOTE]
+> **Developer's Note:** AI was used throughout development of this project.
+
 ## Current Status
 
 `hlgpu` is heavily in development (`0.1.0`). APIs, kernel builders, and runtime interfaces will change as GPU support matures.
