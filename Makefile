@@ -1,4 +1,4 @@
-.PHONY: all build test clean
+.PHONY: all build test bench clean
 
 HLC ?= hlc
 
@@ -10,6 +10,11 @@ build:
 
 test:
 	$(HLC) test -I src tests/hlgpu_test.hln
+
+bench:
+	mkdir -p build
+	$(HLC) -O2 -I src examples/bench.hln -o build/hlgpu-bench
+	./build/hlgpu-bench
 
 clean:
 	rm -rf build

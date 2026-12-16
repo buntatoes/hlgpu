@@ -16,6 +16,16 @@ const spv_mode_local_size: U32 = 17
 
 # Capabilities
 const spv_cap_shader: U32 = 1
+const spv_cap_float16: U32 = 9
+const spv_cap_float64: U32 = 10
+const spv_cap_int64: U32 = 11
+const spv_cap_group_non_uniform: U32 = 61
+const spv_cap_group_non_uniform_vote: U32 = 62
+const spv_cap_group_non_uniform_arithmetic: U32 = 63
+const spv_cap_group_non_uniform_ballot: U32 = 64
+const spv_cap_group_non_uniform_shuffle: U32 = 65
+const spv_cap_group_non_uniform_shuffle_rel: U32 = 66
+const spv_cap_storage_buffer_16bit: U32 = 4433
 
 # Storage classes
 const spv_sc_input: U32 = 1
@@ -25,6 +35,7 @@ const spv_sc_push_constant: U32 = 9
 const spv_sc_storage_buffer: U32 = 12
 
 # Decorations
+const spv_dec_spec_id: U32 = 1
 const spv_dec_block: U32 = 2
 const spv_dec_array_stride: U32 = 6
 const spv_dec_builtin: U32 = 11
@@ -38,15 +49,24 @@ const spv_bi_workgroup_id: U32 = 26
 const spv_bi_local_invocation_id: U32 = 27
 const spv_bi_global_invocation_id: U32 = 28
 const spv_bi_local_invocation_index: U32 = 29
+const spv_bi_subgroup_size: U32 = 36
+const spv_bi_num_subgroups: U32 = 38
+const spv_bi_subgroup_id: U32 = 40
+const spv_bi_subgroup_local_id: U32 = 41
 
-# Scopes and memory semantics
+# Scopes, group operations, and memory semantics
 const spv_scope_device: U32 = 1
 const spv_scope_workgroup: U32 = 2
+const spv_scope_subgroup: U32 = 3
+const spv_group_op_reduce: U32 = 0
+const spv_group_op_inclusive_scan: U32 = 1
+const spv_group_op_exclusive_scan: U32 = 2
 const spv_sem_none: U32 = 0
 const spv_sem_workgroup_acq_rel: U32 = 0x108
 const spv_sem_buffer_acq_rel: U32 = 0x48
 
 # Core SPIR-V opcodes
+const spv_op_extension: U32 = 10
 const spv_op_ext_inst_import: U32 = 11
 const spv_op_ext_inst: U32 = 12
 const spv_op_memory_model: U32 = 14
@@ -66,6 +86,9 @@ const spv_op_type_function: U32 = 33
 const spv_op_constant_true: U32 = 41
 const spv_op_constant_false: U32 = 42
 const spv_op_constant: U32 = 43
+const spv_op_spec_constant_true: U32 = 48
+const spv_op_spec_constant_false: U32 = 49
+const spv_op_spec_constant: U32 = 50
 const spv_op_function: U32 = 54
 const spv_op_function_end: U32 = 56
 const spv_op_variable: U32 = 59
@@ -74,11 +97,15 @@ const spv_op_store: U32 = 62
 const spv_op_access_chain: U32 = 65
 const spv_op_decorate: U32 = 71
 const spv_op_member_decorate: U32 = 72
+const spv_op_composite_construct: U32 = 80
 const spv_op_composite_extract: U32 = 81
 const spv_op_convert_ftou: U32 = 109
 const spv_op_convert_ftos: U32 = 110
 const spv_op_convert_stof: U32 = 111
 const spv_op_convert_utof: U32 = 112
+const spv_op_sconvert: U32 = 114
+const spv_op_uconvert: U32 = 113
+const spv_op_fconvert: U32 = 115
 const spv_op_bitcast: U32 = 124
 const spv_op_snegate: U32 = 126
 const spv_op_fnegate: U32 = 127
@@ -94,6 +121,7 @@ const spv_op_fdiv: U32 = 136
 const spv_op_umod: U32 = 137
 const spv_op_srem: U32 = 138
 const spv_op_frem: U32 = 140
+const spv_op_dot: U32 = 148
 const spv_op_logical_or: U32 = 166
 const spv_op_logical_and: U32 = 167
 const spv_op_logical_not: U32 = 168
@@ -124,6 +152,7 @@ const spv_op_bit_not: U32 = 200
 const spv_op_control_barrier: U32 = 224
 const spv_op_memory_barrier: U32 = 225
 const spv_op_atomic_exchange: U32 = 229
+const spv_op_atomic_compare_exchange: U32 = 230
 const spv_op_atomic_iadd: U32 = 234
 const spv_op_atomic_isub: U32 = 235
 const spv_op_atomic_smin: U32 = 236
@@ -139,6 +168,23 @@ const spv_op_label: U32 = 248
 const spv_op_branch: U32 = 249
 const spv_op_branch_conditional: U32 = 250
 const spv_op_return: U32 = 253
+const spv_op_group_non_uniform_elect: U32 = 333
+const spv_op_group_non_uniform_all: U32 = 334
+const spv_op_group_non_uniform_any: U32 = 335
+const spv_op_group_non_uniform_broadcast_first: U32 = 338
+const spv_op_group_non_uniform_shuffle: U32 = 345
+const spv_op_group_non_uniform_shuffle_xor: U32 = 346
+const spv_op_group_non_uniform_shuffle_down: U32 = 348
+const spv_op_group_non_uniform_iadd: U32 = 349
+const spv_op_group_non_uniform_fadd: U32 = 350
+const spv_op_group_non_uniform_imul: U32 = 351
+const spv_op_group_non_uniform_fmul: U32 = 352
+const spv_op_group_non_uniform_smin: U32 = 353
+const spv_op_group_non_uniform_umin: U32 = 354
+const spv_op_group_non_uniform_fmin: U32 = 355
+const spv_op_group_non_uniform_smax: U32 = 356
+const spv_op_group_non_uniform_umax: U32 = 357
+const spv_op_group_non_uniform_fmax: U32 = 358
 
 # GLSL.std.450 extended instruction IDs
 const glsl_fabs: U32 = 4
@@ -148,6 +194,11 @@ const glsl_ceil: U32 = 9
 const glsl_fract: U32 = 10
 const glsl_sin: U32 = 13
 const glsl_cos: U32 = 14
+const glsl_asin: U32 = 16
+const glsl_acos: U32 = 17
+const glsl_atan: U32 = 18
+const glsl_sinh: U32 = 19
+const glsl_cosh: U32 = 20
 const glsl_tanh: U32 = 21
 const glsl_pow: U32 = 26
 const glsl_exp: U32 = 27
@@ -163,6 +214,8 @@ const glsl_fmax: U32 = 40
 const glsl_umax: U32 = 41
 const glsl_smax: U32 = 42
 const glsl_fclamp: U32 = 43
+const glsl_uclamp: U32 = 44
+const glsl_sclamp: U32 = 45
 const glsl_fmix: U32 = 46
 const glsl_fma: U32 = 50
 
@@ -184,6 +237,10 @@ enum ScalarType
   i32 = 1
   u32 = 2
   bool_t = 3
+  f64 = 4
+  i64 = 5
+  u64 = 6
+  f16 = 7
 end
 
 struct KernelVal
@@ -191,10 +248,22 @@ struct KernelVal
   ty: ScalarType
 end
 
+struct VecVal
+  id: U32
+  lanes: U32
+  elem_ty: ScalarType
+end
+
 struct BufferHandle
   binding: U32
   var_id: U32
   elem_ty: ScalarType
+end
+
+struct VecBufferHandle
+  binding: U32
+  var_id: U32
+  lanes: U32
 end
 
 struct SharedArrayHandle
@@ -206,6 +275,7 @@ end
 struct PushField
   index: U32
   ty: ScalarType
+  offset: U32
 end
 
 struct LocalVar
@@ -245,6 +315,8 @@ struct SpirvVerifyResult
   has_workgroup_memory: Bool
   has_control_barrier: Bool
   error_code: U32
+  has_subgroups: Bool
+  has_spec_constants: Bool
 end
 
 class KernelBuilder
@@ -256,6 +328,9 @@ class KernelBuilder
   block_terminated: Bool
 
   caps: Array[U32]
+  emitted_caps: Array[U32]
+  exts: Array[U32]
+  has_ext_16bit_storage: Bool
   ext_imps: Array[U32]
   mem_models: Array[U32]
   entries: Array[U32]
@@ -266,6 +341,8 @@ class KernelBuilder
   fn_body: Array[U32]
   entry_ifaces: Array[U32]
   pc_fields: Array[ScalarType]
+  pc_offsets: Array[U32]
+  pc_bytes: U32
   if_stack: Array[IfFrame]
   loop_stack: Array[LoopFrame]
   cached_words: Array[U32]
@@ -279,7 +356,14 @@ class KernelBuilder
   i32_t: U32
   u32_t: U32
   f32_t: U32
+  f64_t: U32
+  i64_t: U32
+  u64_t: U32
+  f16_t: U32
   uvec3_t: U32
+  vec2_f32_t: U32
+  vec3_f32_t: U32
+  vec4_f32_t: U32
   fn_void_t: U32
 
   # Lazily created pointer & runtime-array types
@@ -289,18 +373,38 @@ class KernelBuilder
   ptr_fn_i32_t: U32
   ptr_fn_u32_t: U32
   ptr_fn_bool_t: U32
+  ptr_fn_f64_t: U32
+  ptr_fn_i64_t: U32
+  ptr_fn_u64_t: U32
+  ptr_fn_f16_t: U32
   ptr_sb_f32_t: U32
   ptr_sb_i32_t: U32
   ptr_sb_u32_t: U32
+  ptr_sb_f64_t: U32
+  ptr_sb_i64_t: U32
+  ptr_sb_u64_t: U32
+  ptr_sb_f16_t: U32
+  ptr_sb_vec4_f32_t: U32
   ptr_pc_f32_t: U32
   ptr_pc_i32_t: U32
   ptr_pc_u32_t: U32
+  ptr_pc_f64_t: U32
+  ptr_pc_i64_t: U32
+  ptr_pc_u64_t: U32
   ptr_wg_f32_t: U32
   ptr_wg_i32_t: U32
   ptr_wg_u32_t: U32
+  ptr_wg_f64_t: U32
+  ptr_wg_i64_t: U32
+  ptr_wg_u64_t: U32
   rt_arr_f32_t: U32
   rt_arr_i32_t: U32
   rt_arr_u32_t: U32
+  rt_arr_f64_t: U32
+  rt_arr_i64_t: U32
+  rt_arr_u64_t: U32
+  rt_arr_f16_t: U32
+  rt_arr_vec4_f32_t: U32
 
   # Lazily created built-in input variables & push-constant block variable
   bi_gid_var: U32
@@ -308,6 +412,10 @@ class KernelBuilder
   bi_wid_var: U32
   bi_nwg_var: U32
   bi_lidx_var: U32
+  bi_sg_size_var: U32
+  bi_sg_num_var: U32
+  bi_sg_id_var: U32
+  bi_sg_lid_var: U32
   pc_var_id: U32
   buffer_count: U32
 
@@ -316,6 +424,7 @@ class KernelBuilder
   c_u32_0: U32
   c_u32_1: U32
   c_u32_2: U32
+  c_u32_3: U32
   c_u32_wg_sem: U32
   c_u32_buf_sem: U32
 
@@ -337,6 +446,9 @@ class KernelBuilder
     @block_terminated = false
 
     @caps = Array[U32].new()
+    @emitted_caps = Array[U32].new()
+    @exts = Array[U32].new()
+    @has_ext_16bit_storage = false
     @ext_imps = Array[U32].new()
     @mem_models = Array[U32].new()
     @entries = Array[U32].new()
@@ -347,9 +459,19 @@ class KernelBuilder
     @fn_body = Array[U32].new()
     @entry_ifaces = Array[U32].new()
     @pc_fields = Array[ScalarType].new()
+    @pc_offsets = Array[U32].new()
+    @pc_bytes = 0
     @if_stack = Array[IfFrame].new()
     @loop_stack = Array[LoopFrame].new()
     @cached_words = Array[U32].new()
+
+    @f64_t = 0
+    @i64_t = 0
+    @u64_t = 0
+    @f16_t = 0
+    @vec2_f32_t = 0
+    @vec3_f32_t = 0
+    @vec4_f32_t = 0
 
     @ptr_in_uvec3_t = 0
     @ptr_in_u32_t = 0
@@ -357,24 +479,48 @@ class KernelBuilder
     @ptr_fn_i32_t = 0
     @ptr_fn_u32_t = 0
     @ptr_fn_bool_t = 0
+    @ptr_fn_f64_t = 0
+    @ptr_fn_i64_t = 0
+    @ptr_fn_u64_t = 0
+    @ptr_fn_f16_t = 0
     @ptr_sb_f32_t = 0
     @ptr_sb_i32_t = 0
     @ptr_sb_u32_t = 0
+    @ptr_sb_f64_t = 0
+    @ptr_sb_i64_t = 0
+    @ptr_sb_u64_t = 0
+    @ptr_sb_f16_t = 0
+    @ptr_sb_vec4_f32_t = 0
     @ptr_pc_f32_t = 0
     @ptr_pc_i32_t = 0
     @ptr_pc_u32_t = 0
+    @ptr_pc_f64_t = 0
+    @ptr_pc_i64_t = 0
+    @ptr_pc_u64_t = 0
     @ptr_wg_f32_t = 0
     @ptr_wg_i32_t = 0
     @ptr_wg_u32_t = 0
+    @ptr_wg_f64_t = 0
+    @ptr_wg_i64_t = 0
+    @ptr_wg_u64_t = 0
     @rt_arr_f32_t = 0
     @rt_arr_i32_t = 0
     @rt_arr_u32_t = 0
+    @rt_arr_f64_t = 0
+    @rt_arr_i64_t = 0
+    @rt_arr_u64_t = 0
+    @rt_arr_f16_t = 0
+    @rt_arr_vec4_f32_t = 0
 
     @bi_gid_var = 0
     @bi_lid_var = 0
     @bi_wid_var = 0
     @bi_nwg_var = 0
     @bi_lidx_var = 0
+    @bi_sg_size_var = 0
+    @bi_sg_num_var = 0
+    @bi_sg_id_var = 0
+    @bi_sg_lid_var = 0
     @pc_var_id = 0
     @buffer_count = 0
 
@@ -382,11 +528,12 @@ class KernelBuilder
     @c_u32_0 = 0
     @c_u32_1 = 0
     @c_u32_2 = 0
+    @c_u32_3 = 0
     @c_u32_wg_sem = 0
     @c_u32_buf_sem = 0
 
     # Header sections: Shader capability, GLSL.std.450 import, Logical GLSL450 memory model
-    self.emit1(@caps, spv_op_capability, spv_cap_shader)
+    self.require_cap(spv_cap_shader)
     @ext_glsl_id = self.emit_ext_glsl450()
     self.emit2(@mem_models, spv_op_memory_model, 0, 1)
 
@@ -507,6 +654,73 @@ class KernelBuilder
     id
   end
 
+  def require_cap(cap: U32) -> Void
+    i: Usize = 0
+    while i < @emitted_caps.len
+      if @emitted_caps[i] == cap
+        return
+      end
+      i += 1
+    end
+    @emitted_caps.push(cap)
+    self.emit1(@caps, spv_op_capability, cap)
+  end
+
+  def require_ext_16bit_storage() -> Void
+    if @has_ext_16bit_storage
+      return
+    end
+    @has_ext_16bit_storage = true
+    tmp = Array[U32].new()
+    self.push_str(tmp, "SPV_KHR_16bit_storage")
+    @exts.push(((1 + tmp.len).to_u32 << 16) | spv_op_extension)
+    i: Usize = 0
+    while i < tmp.len
+      @exts.push(tmp[i])
+      i += 1
+    end
+  end
+
+  def is_float_ty(ty: ScalarType) -> Bool
+    ty == ScalarType.f32 or ty == ScalarType.f64 or ty == ScalarType.f16
+  end
+
+  def is_signed_ty(ty: ScalarType) -> Bool
+    ty == ScalarType.i32 or ty == ScalarType.i64
+  end
+
+  def scalar_size_bytes(ty: ScalarType) -> U32
+    match ty
+    when .f64, .i64, .u64
+      8
+    when .f16
+      2
+    else
+      4
+    end
+  end
+
+  def ensure_vec_f32_type(lanes: U32) -> U32
+    if lanes == 2
+      if @vec2_f32_t == 0
+        @vec2_f32_t = self.fresh()
+        self.emit3(@types, spv_op_type_vector, @vec2_f32_t, @f32_t, 2)
+      end
+      return @vec2_f32_t
+    elsif lanes == 3
+      if @vec3_f32_t == 0
+        @vec3_f32_t = self.fresh()
+        self.emit3(@types, spv_op_type_vector, @vec3_f32_t, @f32_t, 3)
+      end
+      return @vec3_f32_t
+    end
+    if @vec4_f32_t == 0
+      @vec4_f32_t = self.fresh()
+      self.emit3(@types, spv_op_type_vector, @vec4_f32_t, @f32_t, 4)
+    end
+    @vec4_f32_t
+  end
+
   def type_id(ty: ScalarType) -> U32
     match ty
     when .f32
@@ -517,6 +731,34 @@ class KernelBuilder
       @u32_t
     when .bool_t
       @bool_t
+    when .f64
+      if @f64_t == 0
+        self.require_cap(spv_cap_float64)
+        @f64_t = self.fresh()
+        self.emit2(@types, spv_op_type_float, @f64_t, 64)
+      end
+      @f64_t
+    when .i64
+      if @i64_t == 0
+        self.require_cap(spv_cap_int64)
+        @i64_t = self.fresh()
+        self.emit3(@types, spv_op_type_int, @i64_t, 64, 1)
+      end
+      @i64_t
+    when .u64
+      if @u64_t == 0
+        self.require_cap(spv_cap_int64)
+        @u64_t = self.fresh()
+        self.emit3(@types, spv_op_type_int, @u64_t, 64, 0)
+      end
+      @u64_t
+    when .f16
+      if @f16_t == 0
+        self.require_cap(spv_cap_float16)
+        @f16_t = self.fresh()
+        self.emit2(@types, spv_op_type_float, @f16_t, 16)
+      end
+      @f16_t
     end
   end
 
@@ -547,6 +789,12 @@ class KernelBuilder
         self.emit3(@types, spv_op_constant, @u32_t, @c_u32_2, 2)
       end
       return @c_u32_2
+    elsif v == 3
+      if @c_u32_3 == 0
+        @c_u32_3 = self.fresh()
+        self.emit3(@types, spv_op_constant, @u32_t, @c_u32_3, 3)
+      end
+      return @c_u32_3
     elsif v == spv_sem_workgroup_acq_rel
       if @c_u32_wg_sem == 0
         @c_u32_wg_sem = self.fresh()
@@ -566,132 +814,251 @@ class KernelBuilder
   end
 
   def ptr_type_fn(ty: ScalarType) -> U32
+    t_id = self.type_id(ty)
     match ty
     when .f32
       if @ptr_fn_f32_t == 0
         @ptr_fn_f32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_fn_f32_t, spv_sc_function, @f32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_f32_t, spv_sc_function, t_id)
       end
       @ptr_fn_f32_t
     when .i32
       if @ptr_fn_i32_t == 0
         @ptr_fn_i32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_fn_i32_t, spv_sc_function, @i32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_i32_t, spv_sc_function, t_id)
       end
       @ptr_fn_i32_t
     when .u32
       if @ptr_fn_u32_t == 0
         @ptr_fn_u32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_fn_u32_t, spv_sc_function, @u32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_u32_t, spv_sc_function, t_id)
       end
       @ptr_fn_u32_t
     when .bool_t
       if @ptr_fn_bool_t == 0
         @ptr_fn_bool_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_fn_bool_t, spv_sc_function, @bool_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_bool_t, spv_sc_function, t_id)
       end
       @ptr_fn_bool_t
+    when .f64
+      if @ptr_fn_f64_t == 0
+        @ptr_fn_f64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_f64_t, spv_sc_function, t_id)
+      end
+      @ptr_fn_f64_t
+    when .i64
+      if @ptr_fn_i64_t == 0
+        @ptr_fn_i64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_i64_t, spv_sc_function, t_id)
+      end
+      @ptr_fn_i64_t
+    when .u64
+      if @ptr_fn_u64_t == 0
+        @ptr_fn_u64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_u64_t, spv_sc_function, t_id)
+      end
+      @ptr_fn_u64_t
+    when .f16
+      if @ptr_fn_f16_t == 0
+        @ptr_fn_f16_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_fn_f16_t, spv_sc_function, t_id)
+      end
+      @ptr_fn_f16_t
     end
   end
 
   def ptr_type_sb(ty: ScalarType) -> U32
+    t_id = self.type_id(ty)
     match ty
     when .f32
       if @ptr_sb_f32_t == 0
         @ptr_sb_f32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_sb_f32_t, spv_sc_storage_buffer, @f32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_sb_f32_t, spv_sc_storage_buffer, t_id)
       end
       @ptr_sb_f32_t
     when .i32
       if @ptr_sb_i32_t == 0
         @ptr_sb_i32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_sb_i32_t, spv_sc_storage_buffer, @i32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_sb_i32_t, spv_sc_storage_buffer, t_id)
       end
       @ptr_sb_i32_t
     when .u32
       if @ptr_sb_u32_t == 0
         @ptr_sb_u32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_sb_u32_t, spv_sc_storage_buffer, @u32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_sb_u32_t, spv_sc_storage_buffer, t_id)
       end
       @ptr_sb_u32_t
+    when .f64
+      if @ptr_sb_f64_t == 0
+        @ptr_sb_f64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_sb_f64_t, spv_sc_storage_buffer, t_id)
+      end
+      @ptr_sb_f64_t
+    when .i64
+      if @ptr_sb_i64_t == 0
+        @ptr_sb_i64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_sb_i64_t, spv_sc_storage_buffer, t_id)
+      end
+      @ptr_sb_i64_t
+    when .u64
+      if @ptr_sb_u64_t == 0
+        @ptr_sb_u64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_sb_u64_t, spv_sc_storage_buffer, t_id)
+      end
+      @ptr_sb_u64_t
+    when .f16
+      if @ptr_sb_f16_t == 0
+        @ptr_sb_f16_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_sb_f16_t, spv_sc_storage_buffer, t_id)
+      end
+      @ptr_sb_f16_t
     when .bool_t
       self.ptr_type_sb(ScalarType.u32)
     end
   end
 
   def ptr_type_pc(ty: ScalarType) -> U32
+    t_id = self.type_id(ty)
     match ty
     when .f32
       if @ptr_pc_f32_t == 0
         @ptr_pc_f32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_pc_f32_t, spv_sc_push_constant, @f32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_pc_f32_t, spv_sc_push_constant, t_id)
       end
       @ptr_pc_f32_t
     when .i32
       if @ptr_pc_i32_t == 0
         @ptr_pc_i32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_pc_i32_t, spv_sc_push_constant, @i32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_pc_i32_t, spv_sc_push_constant, t_id)
       end
       @ptr_pc_i32_t
     when .u32
       if @ptr_pc_u32_t == 0
         @ptr_pc_u32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_pc_u32_t, spv_sc_push_constant, @u32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_pc_u32_t, spv_sc_push_constant, t_id)
       end
       @ptr_pc_u32_t
-    when .bool_t
+    when .f64
+      if @ptr_pc_f64_t == 0
+        @ptr_pc_f64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_pc_f64_t, spv_sc_push_constant, t_id)
+      end
+      @ptr_pc_f64_t
+    when .i64
+      if @ptr_pc_i64_t == 0
+        @ptr_pc_i64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_pc_i64_t, spv_sc_push_constant, t_id)
+      end
+      @ptr_pc_i64_t
+    when .u64
+      if @ptr_pc_u64_t == 0
+        @ptr_pc_u64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_pc_u64_t, spv_sc_push_constant, t_id)
+      end
+      @ptr_pc_u64_t
+    else
       self.ptr_type_pc(ScalarType.u32)
     end
   end
 
   def ptr_type_wg(ty: ScalarType) -> U32
+    t_id = self.type_id(ty)
     match ty
     when .f32
       if @ptr_wg_f32_t == 0
         @ptr_wg_f32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_wg_f32_t, spv_sc_workgroup, @f32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_wg_f32_t, spv_sc_workgroup, t_id)
       end
       @ptr_wg_f32_t
     when .i32
       if @ptr_wg_i32_t == 0
         @ptr_wg_i32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_wg_i32_t, spv_sc_workgroup, @i32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_wg_i32_t, spv_sc_workgroup, t_id)
       end
       @ptr_wg_i32_t
     when .u32
       if @ptr_wg_u32_t == 0
         @ptr_wg_u32_t = self.fresh()
-        self.emit3(@types, spv_op_type_pointer, @ptr_wg_u32_t, spv_sc_workgroup, @u32_t)
+        self.emit3(@types, spv_op_type_pointer, @ptr_wg_u32_t, spv_sc_workgroup, t_id)
       end
       @ptr_wg_u32_t
-    when .bool_t
+    when .f64
+      if @ptr_wg_f64_t == 0
+        @ptr_wg_f64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_wg_f64_t, spv_sc_workgroup, t_id)
+      end
+      @ptr_wg_f64_t
+    when .i64
+      if @ptr_wg_i64_t == 0
+        @ptr_wg_i64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_wg_i64_t, spv_sc_workgroup, t_id)
+      end
+      @ptr_wg_i64_t
+    when .u64
+      if @ptr_wg_u64_t == 0
+        @ptr_wg_u64_t = self.fresh()
+        self.emit3(@types, spv_op_type_pointer, @ptr_wg_u64_t, spv_sc_workgroup, t_id)
+      end
+      @ptr_wg_u64_t
+    else
       self.ptr_type_wg(ScalarType.u32)
     end
   end
 
   def runtime_array_type(ty: ScalarType) -> U32
+    t_id = self.type_id(ty)
     match ty
     when .f32
       if @rt_arr_f32_t == 0
         @rt_arr_f32_t = self.fresh()
-        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_f32_t, @f32_t)
+        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_f32_t, t_id)
         self.emit3(@decos, spv_op_decorate, @rt_arr_f32_t, spv_dec_array_stride, 4)
       end
       @rt_arr_f32_t
     when .i32
       if @rt_arr_i32_t == 0
         @rt_arr_i32_t = self.fresh()
-        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_i32_t, @i32_t)
+        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_i32_t, t_id)
         self.emit3(@decos, spv_op_decorate, @rt_arr_i32_t, spv_dec_array_stride, 4)
       end
       @rt_arr_i32_t
     when .u32
       if @rt_arr_u32_t == 0
         @rt_arr_u32_t = self.fresh()
-        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_u32_t, @u32_t)
+        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_u32_t, t_id)
         self.emit3(@decos, spv_op_decorate, @rt_arr_u32_t, spv_dec_array_stride, 4)
       end
       @rt_arr_u32_t
+    when .f64
+      if @rt_arr_f64_t == 0
+        @rt_arr_f64_t = self.fresh()
+        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_f64_t, t_id)
+        self.emit3(@decos, spv_op_decorate, @rt_arr_f64_t, spv_dec_array_stride, 8)
+      end
+      @rt_arr_f64_t
+    when .i64
+      if @rt_arr_i64_t == 0
+        @rt_arr_i64_t = self.fresh()
+        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_i64_t, t_id)
+        self.emit3(@decos, spv_op_decorate, @rt_arr_i64_t, spv_dec_array_stride, 8)
+      end
+      @rt_arr_i64_t
+    when .u64
+      if @rt_arr_u64_t == 0
+        @rt_arr_u64_t = self.fresh()
+        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_u64_t, t_id)
+        self.emit3(@decos, spv_op_decorate, @rt_arr_u64_t, spv_dec_array_stride, 8)
+      end
+      @rt_arr_u64_t
+    when .f16
+      self.require_ext_16bit_storage()
+      self.require_cap(spv_cap_storage_buffer_16bit)
+      if @rt_arr_f16_t == 0
+        @rt_arr_f16_t = self.fresh()
+        self.emit2(@types, spv_op_type_runtime_array, @rt_arr_f16_t, t_id)
+        self.emit3(@decos, spv_op_decorate, @rt_arr_f16_t, spv_dec_array_stride, 2)
+      end
+      @rt_arr_f16_t
     when .bool_t
       self.runtime_array_type(ScalarType.u32)
     end
@@ -730,13 +1097,65 @@ class KernelBuilder
     self.storage_buffer(binding, ScalarType.u32)
   end
 
+  def storage_buffer_f64(binding: U32) -> BufferHandle
+    self.storage_buffer(binding, ScalarType.f64)
+  end
+
+  def storage_buffer_i64(binding: U32) -> BufferHandle
+    self.storage_buffer(binding, ScalarType.i64)
+  end
+
+  def storage_buffer_u64(binding: U32) -> BufferHandle
+    self.storage_buffer(binding, ScalarType.u64)
+  end
+
+  def storage_buffer_f16(binding: U32) -> BufferHandle
+    self.storage_buffer(binding, ScalarType.f16)
+  end
+
+  def storage_buffer_vec4_f32(binding: U32) -> VecBufferHandle
+    v4_t = self.ensure_vec_f32_type(4)
+    if @rt_arr_vec4_f32_t == 0
+      @rt_arr_vec4_f32_t = self.fresh()
+      self.emit2(@types, spv_op_type_runtime_array, @rt_arr_vec4_f32_t, v4_t)
+      self.emit3(@decos, spv_op_decorate, @rt_arr_vec4_f32_t, spv_dec_array_stride, 16)
+    end
+    st_id = self.fresh()
+    self.emit2(@types, spv_op_type_struct, st_id, @rt_arr_vec4_f32_t)
+    self.emit2(@decos, spv_op_decorate, st_id, spv_dec_block)
+    self.emit4(@decos, spv_op_member_decorate, st_id, 0, spv_dec_offset, 0)
+
+    ptr_st = self.fresh()
+    self.emit3(@types, spv_op_type_pointer, ptr_st, spv_sc_storage_buffer, st_id)
+
+    var_id = self.fresh()
+    self.emit3(@types, spv_op_variable, ptr_st, var_id, spv_sc_storage_buffer)
+    self.emit3(@decos, spv_op_decorate, var_id, spv_dec_descriptor_set, 0)
+    self.emit3(@decos, spv_op_decorate, var_id, spv_dec_binding, binding)
+
+    @buffer_count += 1
+    VecBufferHandle.new(binding, var_id, 4)
+  end
+
   def push_field(ty: ScalarType) -> PushField
     if @pc_var_id == 0
       @pc_var_id = self.fresh()
     end
+    sz = self.scalar_size_bytes(ty)
+    align = sz
+    if align < 4
+      align = 4
+    end
+    rem_a = @pc_bytes % align
+    if rem_a != 0
+      @pc_bytes += (align - rem_a)
+    end
+    off = @pc_bytes
+    @pc_bytes += sz
     idx = @pc_fields.len.to_u32
     @pc_fields.push(ty)
-    PushField.new(idx, ty)
+    @pc_offsets.push(off)
+    PushField.new(idx, ty, off)
   end
 
   def push_f32() -> PushField
@@ -751,8 +1170,20 @@ class KernelBuilder
     self.push_field(ScalarType.u32)
   end
 
+  def push_f64() -> PushField
+    self.push_field(ScalarType.f64)
+  end
+
+  def push_i64() -> PushField
+    self.push_field(ScalarType.i64)
+  end
+
+  def push_u64() -> PushField
+    self.push_field(ScalarType.u64)
+  end
+
   def push_constant_bytes() -> U32
-    @pc_fields.len.to_u32 * 4
+    @pc_bytes
   end
 
   def storage_buffer_count() -> U32
@@ -786,7 +1217,11 @@ class KernelBuilder
     self.shared_array(ScalarType.u32, count)
   end
 
-  # ---- Constants ----
+  def shared_array_f64(count: U32) -> SharedArrayHandle
+    self.shared_array(ScalarType.f64, count)
+  end
+
+  # ---- Constants & Specialization Constants ----
 
   def const_f32(v: F32) -> KernelVal
     id = self.fresh()
@@ -807,6 +1242,35 @@ class KernelBuilder
     KernelVal.new(self.get_u32_const(v), ScalarType.u32)
   end
 
+  def const_f64(v: F64) -> KernelVal
+    t_id = self.type_id(ScalarType.f64)
+    bits = bitcast[U64](v)
+    lo = (bits & 0xFFFFFFFF).to_u32
+    hi = (bits >> 32).to_u32
+    id = self.fresh()
+    self.emit4(@types, spv_op_constant, t_id, id, lo, hi)
+    KernelVal.new(id, ScalarType.f64)
+  end
+
+  def const_u64(v: U64) -> KernelVal
+    t_id = self.type_id(ScalarType.u64)
+    lo = (v & 0xFFFFFFFF).to_u32
+    hi = (v >> 32).to_u32
+    id = self.fresh()
+    self.emit4(@types, spv_op_constant, t_id, id, lo, hi)
+    KernelVal.new(id, ScalarType.u64)
+  end
+
+  def const_i64(v: I64) -> KernelVal
+    t_id = self.type_id(ScalarType.i64)
+    bits = bitcast[U64](v)
+    lo = (bits & 0xFFFFFFFF).to_u32
+    hi = (bits >> 32).to_u32
+    id = self.fresh()
+    self.emit4(@types, spv_op_constant, t_id, id, lo, hi)
+    KernelVal.new(id, ScalarType.i64)
+  end
+
   def const_bool(v: Bool) -> KernelVal
     id = self.fresh()
     if v
@@ -814,6 +1278,38 @@ class KernelBuilder
     else
       self.emit2(@types, spv_op_constant_false, @bool_t, id)
     end
+    KernelVal.new(id, ScalarType.bool_t)
+  end
+
+  def spec_const_u32(spec_id: U32, default_val: U32) -> KernelVal
+    id = self.fresh()
+    self.emit3(@types, spv_op_spec_constant, @u32_t, id, default_val)
+    self.emit3(@decos, spv_op_decorate, id, spv_dec_spec_id, spec_id)
+    KernelVal.new(id, ScalarType.u32)
+  end
+
+  def spec_const_i32(spec_id: U32, default_val: I32) -> KernelVal
+    id = self.fresh()
+    self.emit3(@types, spv_op_spec_constant, @i32_t, id, bitcast[U32](default_val))
+    self.emit3(@decos, spv_op_decorate, id, spv_dec_spec_id, spec_id)
+    KernelVal.new(id, ScalarType.i32)
+  end
+
+  def spec_const_f32(spec_id: U32, default_val: F32) -> KernelVal
+    id = self.fresh()
+    self.emit3(@types, spv_op_spec_constant, @f32_t, id, bitcast[U32](default_val))
+    self.emit3(@decos, spv_op_decorate, id, spv_dec_spec_id, spec_id)
+    KernelVal.new(id, ScalarType.f32)
+  end
+
+  def spec_const_bool(spec_id: U32, default_val: Bool) -> KernelVal
+    id = self.fresh()
+    if default_val
+      self.emit2(@types, spv_op_spec_constant_true, @bool_t, id)
+    else
+      self.emit2(@types, spv_op_spec_constant_false, @bool_t, id)
+    end
+    self.emit3(@decos, spv_op_decorate, id, spv_dec_spec_id, spec_id)
     KernelVal.new(id, ScalarType.bool_t)
   end
 
@@ -928,6 +1424,50 @@ class KernelBuilder
     KernelVal.new(res, ScalarType.u32)
   end
 
+  def ensure_builtin_u32(slot: U32, builtin_enum: U32) -> U32
+    if slot != 0
+      return slot
+    end
+    ptr_t = self.ensure_ptr_in_u32()
+    var_id = self.fresh()
+    self.emit3(@types, spv_op_variable, ptr_t, var_id, spv_sc_input)
+    self.emit3(@decos, spv_op_decorate, var_id, spv_dec_builtin, builtin_enum)
+    @entry_ifaces.push(var_id)
+    var_id
+  end
+
+  def subgroup_size() -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform)
+    @bi_sg_size_var = self.ensure_builtin_u32(@bi_sg_size_var, spv_bi_subgroup_size)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_load, @u32_t, res, @bi_sg_size_var)
+    KernelVal.new(res, ScalarType.u32)
+  end
+
+  def num_subgroups() -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform)
+    @bi_sg_num_var = self.ensure_builtin_u32(@bi_sg_num_var, spv_bi_num_subgroups)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_load, @u32_t, res, @bi_sg_num_var)
+    KernelVal.new(res, ScalarType.u32)
+  end
+
+  def subgroup_id() -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform)
+    @bi_sg_id_var = self.ensure_builtin_u32(@bi_sg_id_var, spv_bi_subgroup_id)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_load, @u32_t, res, @bi_sg_id_var)
+    KernelVal.new(res, ScalarType.u32)
+  end
+
+  def subgroup_local_id() -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform)
+    @bi_sg_lid_var = self.ensure_builtin_u32(@bi_sg_lid_var, spv_bi_subgroup_local_id)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_load, @u32_t, res, @bi_sg_lid_var)
+    KernelVal.new(res, ScalarType.u32)
+  end
+
   # ---- Function-Local Variables ----
 
   def local_var(init: KernelVal) -> LocalVar
@@ -948,6 +1488,18 @@ class KernelBuilder
 
   def local_u32(init: U32) -> LocalVar
     self.local_var(self.const_u32(init))
+  end
+
+  def local_f64(init: F64) -> LocalVar
+    self.local_var(self.const_f64(init))
+  end
+
+  def local_i64(init: I64) -> LocalVar
+    self.local_var(self.const_i64(init))
+  end
+
+  def local_u64(init: U64) -> LocalVar
+    self.local_var(self.const_u64(init))
   end
 
   def local_bool(init: Bool) -> LocalVar
@@ -983,6 +1535,34 @@ class KernelBuilder
 
   def store_buffer(buf: BufferHandle, idx: KernelVal, val: KernelVal) -> Void
     ptr_id = self.buffer_ptr(buf, idx)
+    self.emit2(@fn_body, spv_op_store, ptr_id, val.id)
+  end
+
+  def ensure_ptr_sb_vec4_f32() -> U32
+    if @ptr_sb_vec4_f32_t == 0
+      v4_t = self.ensure_vec_f32_type(4)
+      @ptr_sb_vec4_f32_t = self.fresh()
+      self.emit3(@types, spv_op_type_pointer, @ptr_sb_vec4_f32_t, spv_sc_storage_buffer, v4_t)
+    end
+    @ptr_sb_vec4_f32_t
+  end
+
+  def load_buffer_vec4(buf: VecBufferHandle, idx: KernelVal) -> VecVal
+    v4_t = self.ensure_vec_f32_type(4)
+    ptr_t = self.ensure_ptr_sb_vec4_f32()
+    zero_i32 = self.get_i32_zero()
+    ptr_id = self.fresh()
+    self.emit5(@fn_body, spv_op_access_chain, ptr_t, ptr_id, buf.var_id, zero_i32, idx.id)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_load, v4_t, res, ptr_id)
+    VecVal.new(res, 4, ScalarType.f32)
+  end
+
+  def store_buffer_vec4(buf: VecBufferHandle, idx: KernelVal, val: VecVal) -> Void
+    ptr_t = self.ensure_ptr_sb_vec4_f32()
+    zero_i32 = self.get_i32_zero()
+    ptr_id = self.fresh()
+    self.emit5(@fn_body, spv_op_access_chain, ptr_t, ptr_id, buf.var_id, zero_i32, idx.id)
     self.emit2(@fn_body, spv_op_store, ptr_id, val.id)
   end
 
@@ -1025,7 +1605,7 @@ class KernelBuilder
 
   def add(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_iadd
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_fadd
     end
     self.binop(op, a.ty, a, b)
@@ -1033,7 +1613,7 @@ class KernelBuilder
 
   def sub(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_isub
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_fsub
     end
     self.binop(op, a.ty, a, b)
@@ -1041,7 +1621,7 @@ class KernelBuilder
 
   def mul(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_imul
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_fmul
     end
     self.binop(op, a.ty, a, b)
@@ -1049,9 +1629,9 @@ class KernelBuilder
 
   def div(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_udiv
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_fdiv
-    elsif a.ty == ScalarType.i32
+    elsif self.is_signed_ty(a.ty)
       op = spv_op_sdiv
     end
     self.binop(op, a.ty, a, b)
@@ -1059,9 +1639,9 @@ class KernelBuilder
 
   def rem(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_umod
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_frem
-    elsif a.ty == ScalarType.i32
+    elsif self.is_signed_ty(a.ty)
       op = spv_op_srem
     end
     self.binop(op, a.ty, a, b)
@@ -1069,7 +1649,7 @@ class KernelBuilder
 
   def neg(a: KernelVal) -> KernelVal
     op = spv_op_snegate
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_fnegate
     end
     res = self.fresh()
@@ -1101,7 +1681,7 @@ class KernelBuilder
 
   def shr(a: KernelVal, shift: KernelVal) -> KernelVal
     op = spv_op_shr_logical
-    if a.ty == ScalarType.i32
+    if self.is_signed_ty(a.ty)
       op = spv_op_shr_arith
     end
     self.binop(op, a.ty, a, shift)
@@ -1109,7 +1689,7 @@ class KernelBuilder
 
   def eq(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_iequal
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_ford_equal
     end
     self.binop(op, ScalarType.bool_t, a, b)
@@ -1117,7 +1697,7 @@ class KernelBuilder
 
   def ne(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_inot_equal
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_ford_not_equal
     end
     self.binop(op, ScalarType.bool_t, a, b)
@@ -1125,9 +1705,9 @@ class KernelBuilder
 
   def lt(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_uless_than
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_ford_less_than
-    elsif a.ty == ScalarType.i32
+    elsif self.is_signed_ty(a.ty)
       op = spv_op_sless_than
     end
     self.binop(op, ScalarType.bool_t, a, b)
@@ -1135,9 +1715,9 @@ class KernelBuilder
 
   def le(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_uless_than_equal
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_ford_less_than_equal
-    elsif a.ty == ScalarType.i32
+    elsif self.is_signed_ty(a.ty)
       op = spv_op_sless_than_equal
     end
     self.binop(op, ScalarType.bool_t, a, b)
@@ -1145,9 +1725,9 @@ class KernelBuilder
 
   def gt(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_ugreater_than
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_ford_greater_than
-    elsif a.ty == ScalarType.i32
+    elsif self.is_signed_ty(a.ty)
       op = spv_op_sgreater_than
     end
     self.binop(op, ScalarType.bool_t, a, b)
@@ -1155,9 +1735,9 @@ class KernelBuilder
 
   def ge(a: KernelVal, b: KernelVal) -> KernelVal
     op = spv_op_ugreater_than_equal
-    if a.ty == ScalarType.f32
+    if self.is_float_ty(a.ty)
       op = spv_op_ford_greater_than_equal
-    elsif a.ty == ScalarType.i32
+    elsif self.is_signed_ty(a.ty)
       op = spv_op_sgreater_than_equal
     end
     self.binop(op, ScalarType.bool_t, a, b)
@@ -1207,10 +1787,157 @@ class KernelBuilder
     KernelVal.new(res, ScalarType.i32)
   end
 
+  def cast_f32_to_f64(v: KernelVal) -> KernelVal
+    t_id = self.type_id(ScalarType.f64)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_fconvert, t_id, res, v.id)
+    KernelVal.new(res, ScalarType.f64)
+  end
+
+  def cast_f64_to_f32(v: KernelVal) -> KernelVal
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_fconvert, @f32_t, res, v.id)
+    KernelVal.new(res, ScalarType.f32)
+  end
+
+  def cast_f16_to_f32(v: KernelVal) -> KernelVal
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_fconvert, @f32_t, res, v.id)
+    KernelVal.new(res, ScalarType.f32)
+  end
+
+  def cast_f32_to_f16(v: KernelVal) -> KernelVal
+    t_id = self.type_id(ScalarType.f16)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_fconvert, t_id, res, v.id)
+    KernelVal.new(res, ScalarType.f16)
+  end
+
+  def cast_u32_to_u64(v: KernelVal) -> KernelVal
+    t_id = self.type_id(ScalarType.u64)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_uconvert, t_id, res, v.id)
+    KernelVal.new(res, ScalarType.u64)
+  end
+
+  def cast_u64_to_u32(v: KernelVal) -> KernelVal
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_uconvert, @u32_t, res, v.id)
+    KernelVal.new(res, ScalarType.u32)
+  end
+
+  def cast_i32_to_i64(v: KernelVal) -> KernelVal
+    t_id = self.type_id(ScalarType.i64)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_sconvert, t_id, res, v.id)
+    KernelVal.new(res, ScalarType.i64)
+  end
+
+  def cast_i64_to_i32(v: KernelVal) -> KernelVal
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_sconvert, @i32_t, res, v.id)
+    KernelVal.new(res, ScalarType.i32)
+  end
+
+  def cast_u64_to_f64(v: KernelVal) -> KernelVal
+    t_id = self.type_id(ScalarType.f64)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_convert_utof, t_id, res, v.id)
+    KernelVal.new(res, ScalarType.f64)
+  end
+
+  def cast_f64_to_u64(v: KernelVal) -> KernelVal
+    t_id = self.type_id(ScalarType.u64)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_convert_ftou, t_id, res, v.id)
+    KernelVal.new(res, ScalarType.u64)
+  end
+
   def bitcast_val(v: KernelVal, dst_ty: ScalarType) -> KernelVal
     res = self.fresh()
     self.emit3(@fn_body, spv_op_bitcast, self.type_id(dst_ty), res, v.id)
     KernelVal.new(res, dst_ty)
+  end
+
+  # ---- Vector Types (Vec2 / Vec3 / Vec4 F32) ----
+
+  def vec2_f32(x: KernelVal, y: KernelVal) -> VecVal
+    vt = self.ensure_vec_f32_type(2)
+    res = self.fresh()
+    self.emit4(@fn_body, spv_op_composite_construct, vt, res, x.id, y.id)
+    VecVal.new(res, 2, ScalarType.f32)
+  end
+
+  def vec3_f32(x: KernelVal, y: KernelVal, z: KernelVal) -> VecVal
+    vt = self.ensure_vec_f32_type(3)
+    res = self.fresh()
+    self.emit5(@fn_body, spv_op_composite_construct, vt, res, x.id, y.id, z.id)
+    VecVal.new(res, 3, ScalarType.f32)
+  end
+
+  def vec4_f32(x: KernelVal, y: KernelVal, z: KernelVal, w: KernelVal) -> VecVal
+    vt = self.ensure_vec_f32_type(4)
+    res = self.fresh()
+    self.emit6(@fn_body, spv_op_composite_construct, vt, res, x.id, y.id, z.id, w.id)
+    VecVal.new(res, 4, ScalarType.f32)
+  end
+
+  def vec_splat_f32(x: KernelVal, lanes: U32) -> VecVal
+    if lanes == 2
+      return self.vec2_f32(x, x)
+    elsif lanes == 3
+      return self.vec3_f32(x, x, x)
+    end
+    self.vec4_f32(x, x, x, x)
+  end
+
+  def vec_extract(v: VecVal, lane: U32) -> KernelVal
+    res = self.fresh()
+    self.emit4(@fn_body, spv_op_composite_extract, self.type_id(v.elem_ty), res, v.id, lane)
+    KernelVal.new(res, v.elem_ty)
+  end
+
+  def vec_binop(op: U32, a: VecVal, b: VecVal) -> VecVal
+    vt = self.ensure_vec_f32_type(a.lanes)
+    res = self.fresh()
+    self.emit4(@fn_body, op, vt, res, a.id, b.id)
+    VecVal.new(res, a.lanes, a.elem_ty)
+  end
+
+  def vec_add(a: VecVal, b: VecVal) -> VecVal
+    self.vec_binop(spv_op_fadd, a, b)
+  end
+
+  def vec_sub(a: VecVal, b: VecVal) -> VecVal
+    self.vec_binop(spv_op_fsub, a, b)
+  end
+
+  def vec_mul(a: VecVal, b: VecVal) -> VecVal
+    self.vec_binop(spv_op_fmul, a, b)
+  end
+
+  def vec_div(a: VecVal, b: VecVal) -> VecVal
+    self.vec_binop(spv_op_fdiv, a, b)
+  end
+
+  def vec_fma(a: VecVal, b: VecVal, c: VecVal) -> VecVal
+    vt = self.ensure_vec_f32_type(a.lanes)
+    res = self.fresh()
+    @fn_body.push((8 << 16) | spv_op_ext_inst)
+    @fn_body.push(vt)
+    @fn_body.push(res)
+    @fn_body.push(@ext_glsl_id)
+    @fn_body.push(glsl_fma)
+    @fn_body.push(a.id)
+    @fn_body.push(b.id)
+    @fn_body.push(c.id)
+    VecVal.new(res, a.lanes, a.elem_ty)
+  end
+
+  def vec_dot(a: VecVal, b: VecVal) -> KernelVal
+    res = self.fresh()
+    self.emit4(@fn_body, spv_op_dot, @f32_t, res, a.id, b.id)
+    KernelVal.new(res, ScalarType.f32)
   end
 
   # ---- GLSL.std.450 Math Intrinsics ----
@@ -1241,75 +1968,245 @@ class KernelBuilder
   end
 
   def fma(a: KernelVal, b: KernelVal, c: KernelVal) -> KernelVal
-    self.ext3(ScalarType.f32, glsl_fma, a, b, c)
+    self.ext3(a.ty, glsl_fma, a, b, c)
   end
 
   def sqrt(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_sqrt, x)
+    self.ext1(x.ty, glsl_sqrt, x)
   end
 
   def inv_sqrt(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_inv_sqrt, x)
+    self.ext1(x.ty, glsl_inv_sqrt, x)
   end
 
   def exp(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_exp, x)
+    self.ext1(x.ty, glsl_exp, x)
   end
 
   def exp2(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_exp2, x)
+    self.ext1(x.ty, glsl_exp2, x)
   end
 
   def log(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_log, x)
+    self.ext1(x.ty, glsl_log, x)
   end
 
   def log2(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_log2, x)
+    self.ext1(x.ty, glsl_log2, x)
   end
 
   def pow(x: KernelVal, y: KernelVal) -> KernelVal
-    self.ext2(ScalarType.f32, glsl_pow, x, y)
+    self.ext2(x.ty, glsl_pow, x, y)
   end
 
   def sin(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_sin, x)
+    self.ext1(x.ty, glsl_sin, x)
   end
 
   def cos(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_cos, x)
+    self.ext1(x.ty, glsl_cos, x)
   end
 
   def tanh(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_tanh, x)
+    self.ext1(x.ty, glsl_tanh, x)
   end
 
   def fabs(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_fabs, x)
+    self.ext1(x.ty, glsl_fabs, x)
   end
 
   def floor(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_floor, x)
+    self.ext1(x.ty, glsl_floor, x)
   end
 
   def ceil(x: KernelVal) -> KernelVal
-    self.ext1(ScalarType.f32, glsl_ceil, x)
+    self.ext1(x.ty, glsl_ceil, x)
   end
 
   def fmin(a: KernelVal, b: KernelVal) -> KernelVal
-    self.ext2(ScalarType.f32, glsl_fmin, a, b)
+    self.ext2(a.ty, glsl_fmin, a, b)
   end
 
   def fmax(a: KernelVal, b: KernelVal) -> KernelVal
-    self.ext2(ScalarType.f32, glsl_fmax, a, b)
+    self.ext2(a.ty, glsl_fmax, a, b)
   end
 
   def fclamp(x: KernelVal, lo: KernelVal, hi: KernelVal) -> KernelVal
-    self.ext3(ScalarType.f32, glsl_fclamp, x, lo, hi)
+    self.ext3(x.ty, glsl_fclamp, x, lo, hi)
   end
 
   def fmix(x: KernelVal, y: KernelVal, a: KernelVal) -> KernelVal
-    self.ext3(ScalarType.f32, glsl_fmix, x, y, a)
+    self.ext3(x.ty, glsl_fmix, x, y, a)
+  end
+
+  def fract(x: KernelVal) -> KernelVal
+    self.ext1(x.ty, glsl_fract, x)
+  end
+
+  def sabs(x: KernelVal) -> KernelVal
+    self.ext1(x.ty, glsl_sabs, x)
+  end
+
+  def asin(x: KernelVal) -> KernelVal
+    self.ext1(ScalarType.f32, glsl_asin, x)
+  end
+
+  def acos(x: KernelVal) -> KernelVal
+    self.ext1(ScalarType.f32, glsl_acos, x)
+  end
+
+  def atan(x: KernelVal) -> KernelVal
+    self.ext1(ScalarType.f32, glsl_atan, x)
+  end
+
+  def sinh(x: KernelVal) -> KernelVal
+    self.ext1(ScalarType.f32, glsl_sinh, x)
+  end
+
+  def cosh(x: KernelVal) -> KernelVal
+    self.ext1(ScalarType.f32, glsl_cosh, x)
+  end
+
+  def umin(a: KernelVal, b: KernelVal) -> KernelVal
+    self.ext2(a.ty, glsl_umin, a, b)
+  end
+
+  def umax(a: KernelVal, b: KernelVal) -> KernelVal
+    self.ext2(a.ty, glsl_umax, a, b)
+  end
+
+  def smin(a: KernelVal, b: KernelVal) -> KernelVal
+    self.ext2(a.ty, glsl_smin, a, b)
+  end
+
+  def smax(a: KernelVal, b: KernelVal) -> KernelVal
+    self.ext2(a.ty, glsl_smax, a, b)
+  end
+
+  def uclamp(x: KernelVal, lo: KernelVal, hi: KernelVal) -> KernelVal
+    self.ext3(x.ty, glsl_uclamp, x, lo, hi)
+  end
+
+  def sclamp(x: KernelVal, lo: KernelVal, hi: KernelVal) -> KernelVal
+    self.ext3(x.ty, glsl_sclamp, x, lo, hi)
+  end
+
+  # ---- Subgroup / Wavefront Operations (SPIR-V 1.3 Core) ----
+
+  def subgroup_elect() -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit3(@fn_body, spv_op_group_non_uniform_elect, @bool_t, res, sg_scope)
+    KernelVal.new(res, ScalarType.bool_t)
+  end
+
+  def subgroup_all(cond: KernelVal) -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform_vote)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit4(@fn_body, spv_op_group_non_uniform_all, @bool_t, res, sg_scope, cond.id)
+    KernelVal.new(res, ScalarType.bool_t)
+  end
+
+  def subgroup_any(cond: KernelVal) -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform_vote)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit4(@fn_body, spv_op_group_non_uniform_any, @bool_t, res, sg_scope, cond.id)
+    KernelVal.new(res, ScalarType.bool_t)
+  end
+
+  def subgroup_broadcast_first(v: KernelVal) -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform_ballot)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit4(@fn_body, spv_op_group_non_uniform_broadcast_first, self.type_id(v.ty), res, sg_scope, v.id)
+    KernelVal.new(res, v.ty)
+  end
+
+  def subgroup_shuffle(v: KernelVal, lane: KernelVal) -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform_shuffle)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit5(@fn_body, spv_op_group_non_uniform_shuffle, self.type_id(v.ty), res, sg_scope, v.id, lane.id)
+    KernelVal.new(res, v.ty)
+  end
+
+  def subgroup_shuffle_xor(v: KernelVal, mask: KernelVal) -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform_shuffle)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit5(@fn_body, spv_op_group_non_uniform_shuffle_xor, self.type_id(v.ty), res, sg_scope, v.id, mask.id)
+    KernelVal.new(res, v.ty)
+  end
+
+  def subgroup_shuffle_down(v: KernelVal, delta: KernelVal) -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform_shuffle_rel)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit5(@fn_body, spv_op_group_non_uniform_shuffle_down, self.type_id(v.ty), res, sg_scope, v.id, delta.id)
+    KernelVal.new(res, v.ty)
+  end
+
+  def emit_subgroup_arith(op: U32, group_op: U32, v: KernelVal) -> KernelVal
+    self.require_cap(spv_cap_group_non_uniform_arithmetic)
+    sg_scope = self.get_u32_const(spv_scope_subgroup)
+    res = self.fresh()
+    self.emit5(@fn_body, op, self.type_id(v.ty), res, sg_scope, group_op, v.id)
+    KernelVal.new(res, v.ty)
+  end
+
+  def subgroup_add(v: KernelVal) -> KernelVal
+    op = spv_op_group_non_uniform_iadd
+    if self.is_float_ty(v.ty)
+      op = spv_op_group_non_uniform_fadd
+    end
+    self.emit_subgroup_arith(op, spv_group_op_reduce, v)
+  end
+
+  def subgroup_inclusive_add(v: KernelVal) -> KernelVal
+    op = spv_op_group_non_uniform_iadd
+    if self.is_float_ty(v.ty)
+      op = spv_op_group_non_uniform_fadd
+    end
+    self.emit_subgroup_arith(op, spv_group_op_inclusive_scan, v)
+  end
+
+  def subgroup_exclusive_add(v: KernelVal) -> KernelVal
+    op = spv_op_group_non_uniform_iadd
+    if self.is_float_ty(v.ty)
+      op = spv_op_group_non_uniform_fadd
+    end
+    self.emit_subgroup_arith(op, spv_group_op_exclusive_scan, v)
+  end
+
+  def subgroup_mul(v: KernelVal) -> KernelVal
+    op = spv_op_group_non_uniform_imul
+    if self.is_float_ty(v.ty)
+      op = spv_op_group_non_uniform_fmul
+    end
+    self.emit_subgroup_arith(op, spv_group_op_reduce, v)
+  end
+
+  def subgroup_min(v: KernelVal) -> KernelVal
+    op = spv_op_group_non_uniform_umin
+    if self.is_float_ty(v.ty)
+      op = spv_op_group_non_uniform_fmin
+    elsif self.is_signed_ty(v.ty)
+      op = spv_op_group_non_uniform_smin
+    end
+    self.emit_subgroup_arith(op, spv_group_op_reduce, v)
+  end
+
+  def subgroup_max(v: KernelVal) -> KernelVal
+    op = spv_op_group_non_uniform_umax
+    if self.is_float_ty(v.ty)
+      op = spv_op_group_non_uniform_fmax
+    elsif self.is_signed_ty(v.ty)
+      op = spv_op_group_non_uniform_smax
+    end
+    self.emit_subgroup_arith(op, spv_group_op_reduce, v)
   end
 
   # ---- Synchronization & Atomics ----
@@ -1385,6 +2282,97 @@ class KernelBuilder
       op = spv_op_atomic_smin
     end
     self.emit_atomic(op, arr.elem_ty, ptr_id, spv_scope_workgroup, val)
+  end
+
+  def emit_atomic_cas(elem_ty: ScalarType, ptr_id: U32, scope: U32, expected: KernelVal, desired: KernelVal) -> KernelVal
+    scope_id = self.get_u32_const(scope)
+    sem_id = self.get_u32_const(spv_sem_none)
+    res = self.fresh()
+    @fn_body.push((9 << 16) | spv_op_atomic_compare_exchange)
+    @fn_body.push(self.type_id(elem_ty))
+    @fn_body.push(res)
+    @fn_body.push(ptr_id)
+    @fn_body.push(scope_id)
+    @fn_body.push(sem_id)
+    @fn_body.push(sem_id)
+    @fn_body.push(desired.id)
+    @fn_body.push(expected.id)
+    KernelVal.new(res, elem_ty)
+  end
+
+  def atomic_cas_buffer(buf: BufferHandle, idx: KernelVal, expected: KernelVal, desired: KernelVal) -> KernelVal
+    ptr_id = self.buffer_ptr(buf, idx)
+    self.emit_atomic_cas(buf.elem_ty, ptr_id, spv_scope_device, expected, desired)
+  end
+
+  def atomic_cas_shared(arr: SharedArrayHandle, idx: KernelVal, expected: KernelVal, desired: KernelVal) -> KernelVal
+    ptr_id = self.shared_ptr(arr, idx)
+    self.emit_atomic_cas(arr.elem_ty, ptr_id, spv_scope_workgroup, expected, desired)
+  end
+
+  def atomic_exchange_buffer(buf: BufferHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.buffer_ptr(buf, idx)
+    self.emit_atomic(spv_op_atomic_exchange, buf.elem_ty, ptr_id, spv_scope_device, val)
+  end
+
+  def atomic_exchange_shared(arr: SharedArrayHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.shared_ptr(arr, idx)
+    self.emit_atomic(spv_op_atomic_exchange, arr.elem_ty, ptr_id, spv_scope_workgroup, val)
+  end
+
+  def atomic_sub_buffer(buf: BufferHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.buffer_ptr(buf, idx)
+    self.emit_atomic(spv_op_atomic_isub, buf.elem_ty, ptr_id, spv_scope_device, val)
+  end
+
+  def atomic_sub_shared(arr: SharedArrayHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.shared_ptr(arr, idx)
+    self.emit_atomic(spv_op_atomic_isub, arr.elem_ty, ptr_id, spv_scope_workgroup, val)
+  end
+
+  def atomic_and_buffer(buf: BufferHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.buffer_ptr(buf, idx)
+    self.emit_atomic(spv_op_atomic_and, buf.elem_ty, ptr_id, spv_scope_device, val)
+  end
+
+  def atomic_or_buffer(buf: BufferHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.buffer_ptr(buf, idx)
+    self.emit_atomic(spv_op_atomic_or, buf.elem_ty, ptr_id, spv_scope_device, val)
+  end
+
+  def atomic_xor_buffer(buf: BufferHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.buffer_ptr(buf, idx)
+    self.emit_atomic(spv_op_atomic_xor, buf.elem_ty, ptr_id, spv_scope_device, val)
+  end
+
+  def atomic_and_shared(arr: SharedArrayHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.shared_ptr(arr, idx)
+    self.emit_atomic(spv_op_atomic_and, arr.elem_ty, ptr_id, spv_scope_workgroup, val)
+  end
+
+  def atomic_or_shared(arr: SharedArrayHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.shared_ptr(arr, idx)
+    self.emit_atomic(spv_op_atomic_or, arr.elem_ty, ptr_id, spv_scope_workgroup, val)
+  end
+
+  def atomic_xor_shared(arr: SharedArrayHandle, idx: KernelVal, val: KernelVal) -> KernelVal
+    ptr_id = self.shared_ptr(arr, idx)
+    self.emit_atomic(spv_op_atomic_xor, arr.elem_ty, ptr_id, spv_scope_workgroup, val)
+  end
+
+  # Portable CAS-loop atomic F32 add targeting a U32 storage buffer (Vulkan 1.1 core, zero extensions).
+  def atomic_add_f32_buffer(buf_u32: BufferHandle, idx: KernelVal, delta_f32: KernelVal) -> KernelVal
+    old_var = self.local_var(self.load_buffer(buf_u32, idx))
+    self.begin_loop()
+    cur_u = self.load_local(old_var)
+    cur_f = self.bitcast_val(cur_u, ScalarType.f32)
+    next_f = self.add(cur_f, delta_f32)
+    next_u = self.bitcast_val(next_f, ScalarType.u32)
+    prev_u = self.atomic_cas_buffer(buf_u32, idx, cur_u, next_u)
+    self.store_local(old_var, prev_u)
+    self.loop_break_if(self.eq(prev_u, cur_u))
+    self.end_loop()
+    self.bitcast_val(self.load_local(old_var), ScalarType.f32)
   end
 
   # ---- Structured Control Flow ----
@@ -1578,7 +2566,7 @@ class KernelBuilder
       self.emit2(@decos, spv_op_decorate, pc_st_id, spv_dec_block)
       i = 0
       while i < @pc_fields.len
-        self.emit4(@decos, spv_op_member_decorate, pc_st_id, i.to_u32, spv_dec_offset, (i * 4).to_u32)
+        self.emit4(@decos, spv_op_member_decorate, pc_st_id, i.to_u32, spv_dec_offset, @pc_offsets[i])
         i += 1
       end
       ptr_pc_st = self.fresh()
@@ -1619,6 +2607,7 @@ class KernelBuilder
     out.push(0)
 
     self.append_all(out, @caps)
+    self.append_all(out, @exts)
     self.append_all(out, @ext_imps)
     self.append_all(out, @mem_models)
     self.append_all(out, @entries)
@@ -1690,7 +2679,7 @@ def spv_section_rank(op: U32) -> U32
     return 8
   elsif op == spv_op_function
     return 10
-  elsif (op >= 19 and op <= 49) or op == spv_op_variable
+  elsif (op >= 19 and op <= 52) or op == spv_op_variable
     return 9
   end
   0
@@ -1759,7 +2748,14 @@ def verify_spirv(words: Slice[U32]) -> SpirvVerifyResult
         cur_section = rank
       end
 
-      if op == spv_op_entry_point and wc >= 4
+      if op == spv_op_capability and wc >= 2
+        cap_val = words[pos + 1]
+        if cap_val >= spv_cap_group_non_uniform and cap_val <= spv_cap_group_non_uniform_shuffle_rel
+          res.has_subgroups = true
+        end
+      elsif op == spv_op_spec_constant or op == spv_op_spec_constant_true or op == spv_op_spec_constant_false
+        res.has_spec_constants = true
+      elsif op == spv_op_entry_point and wc >= 4
         if words[pos + 1] == spv_exec_gl_compute
           res.has_gl_compute = true
         end
@@ -1846,4 +2842,277 @@ def verify_spirv(words: Slice[U32]) -> SpirvVerifyResult
   res.valid = true
   res.error_code = spv_err_none
   res
+end
+
+def spv_opcode_name(op: U32) -> String
+  if op == spv_op_extension
+    return "OpExtension"
+  elsif op == spv_op_ext_inst_import
+    return "OpExtInstImport"
+  elsif op == spv_op_ext_inst
+    return "OpExtInst"
+  elsif op == spv_op_memory_model
+    return "OpMemoryModel"
+  elsif op == spv_op_entry_point
+    return "OpEntryPoint"
+  elsif op == spv_op_execution_mode
+    return "OpExecutionMode"
+  elsif op == spv_op_capability
+    return "OpCapability"
+  elsif op == spv_op_type_void
+    return "OpTypeVoid"
+  elsif op == spv_op_type_bool
+    return "OpTypeBool"
+  elsif op == spv_op_type_int
+    return "OpTypeInt"
+  elsif op == spv_op_type_float
+    return "OpTypeFloat"
+  elsif op == spv_op_type_vector
+    return "OpTypeVector"
+  elsif op == spv_op_type_array
+    return "OpTypeArray"
+  elsif op == spv_op_type_runtime_array
+    return "OpTypeRuntimeArray"
+  elsif op == spv_op_type_struct
+    return "OpTypeStruct"
+  elsif op == spv_op_type_pointer
+    return "OpTypePointer"
+  elsif op == spv_op_type_function
+    return "OpTypeFunction"
+  elsif op == spv_op_constant_true
+    return "OpConstantTrue"
+  elsif op == spv_op_constant_false
+    return "OpConstantFalse"
+  elsif op == spv_op_constant
+    return "OpConstant"
+  elsif op == spv_op_spec_constant_true
+    return "OpSpecConstantTrue"
+  elsif op == spv_op_spec_constant_false
+    return "OpSpecConstantFalse"
+  elsif op == spv_op_spec_constant
+    return "OpSpecConstant"
+  elsif op == spv_op_function
+    return "OpFunction"
+  elsif op == spv_op_function_end
+    return "OpFunctionEnd"
+  elsif op == spv_op_variable
+    return "OpVariable"
+  elsif op == spv_op_load
+    return "OpLoad"
+  elsif op == spv_op_store
+    return "OpStore"
+  elsif op == spv_op_access_chain
+    return "OpAccessChain"
+  elsif op == spv_op_decorate
+    return "OpDecorate"
+  elsif op == spv_op_member_decorate
+    return "OpMemberDecorate"
+  elsif op == spv_op_composite_construct
+    return "OpCompositeConstruct"
+  elsif op == spv_op_composite_extract
+    return "OpCompositeExtract"
+  elsif op == spv_op_convert_ftou
+    return "OpConvertFToU"
+  elsif op == spv_op_convert_ftos
+    return "OpConvertFToS"
+  elsif op == spv_op_convert_stof
+    return "OpConvertSToF"
+  elsif op == spv_op_convert_utof
+    return "OpConvertUToF"
+  elsif op == spv_op_uconvert
+    return "OpUConvert"
+  elsif op == spv_op_sconvert
+    return "OpSConvert"
+  elsif op == spv_op_fconvert
+    return "OpFConvert"
+  elsif op == spv_op_bitcast
+    return "OpBitcast"
+  elsif op == spv_op_snegate
+    return "OpSNegate"
+  elsif op == spv_op_fnegate
+    return "OpFNegate"
+  elsif op == spv_op_iadd
+    return "OpIAdd"
+  elsif op == spv_op_fadd
+    return "OpFAdd"
+  elsif op == spv_op_isub
+    return "OpISub"
+  elsif op == spv_op_fsub
+    return "OpFSub"
+  elsif op == spv_op_imul
+    return "OpIMul"
+  elsif op == spv_op_fmul
+    return "OpFMul"
+  elsif op == spv_op_udiv
+    return "OpUDiv"
+  elsif op == spv_op_sdiv
+    return "OpSDiv"
+  elsif op == spv_op_fdiv
+    return "OpFDiv"
+  elsif op == spv_op_umod
+    return "OpUMod"
+  elsif op == spv_op_srem
+    return "OpSRem"
+  elsif op == spv_op_frem
+    return "OpFRem"
+  elsif op == spv_op_dot
+    return "OpDot"
+  elsif op == spv_op_logical_or
+    return "OpLogicalOr"
+  elsif op == spv_op_logical_and
+    return "OpLogicalAnd"
+  elsif op == spv_op_logical_not
+    return "OpLogicalNot"
+  elsif op == spv_op_select
+    return "OpSelect"
+  elsif op == spv_op_iequal
+    return "OpIEqual"
+  elsif op == spv_op_inot_equal
+    return "OpINotEqual"
+  elsif op == spv_op_ugreater_than
+    return "OpUGreaterThan"
+  elsif op == spv_op_sgreater_than
+    return "OpSGreaterThan"
+  elsif op == spv_op_ugreater_than_equal
+    return "OpUGreaterThanEqual"
+  elsif op == spv_op_sgreater_than_equal
+    return "OpSGreaterThanEqual"
+  elsif op == spv_op_uless_than
+    return "OpULessThan"
+  elsif op == spv_op_sless_than
+    return "OpSLessThan"
+  elsif op == spv_op_uless_than_equal
+    return "OpULessThanEqual"
+  elsif op == spv_op_sless_than_equal
+    return "OpSLessThanEqual"
+  elsif op == spv_op_ford_equal
+    return "OpFOrdEqual"
+  elsif op == spv_op_ford_not_equal
+    return "OpFOrdNotEqual"
+  elsif op == spv_op_ford_less_than
+    return "OpFOrdLessThan"
+  elsif op == spv_op_ford_greater_than
+    return "OpFOrdGreaterThan"
+  elsif op == spv_op_ford_less_than_equal
+    return "OpFOrdLessThanEqual"
+  elsif op == spv_op_ford_greater_than_equal
+    return "OpFOrdGreaterThanEqual"
+  elsif op == spv_op_shr_logical
+    return "OpShiftRightLogical"
+  elsif op == spv_op_shr_arith
+    return "OpShiftRightArithmetic"
+  elsif op == spv_op_shl
+    return "OpShiftLeftLogical"
+  elsif op == spv_op_bitwise_or
+    return "OpBitwiseOr"
+  elsif op == spv_op_bitwise_xor
+    return "OpBitwiseXor"
+  elsif op == spv_op_bitwise_and
+    return "OpBitwiseAnd"
+  elsif op == spv_op_bit_not
+    return "OpNot"
+  elsif op == spv_op_control_barrier
+    return "OpControlBarrier"
+  elsif op == spv_op_memory_barrier
+    return "OpMemoryBarrier"
+  elsif op == spv_op_atomic_exchange
+    return "OpAtomicExchange"
+  elsif op == spv_op_atomic_compare_exchange
+    return "OpAtomicCompareExchange"
+  elsif op == spv_op_atomic_iadd
+    return "OpAtomicIAdd"
+  elsif op == spv_op_atomic_isub
+    return "OpAtomicISub"
+  elsif op == spv_op_atomic_smin
+    return "OpAtomicSMin"
+  elsif op == spv_op_atomic_umin
+    return "OpAtomicUMin"
+  elsif op == spv_op_atomic_smax
+    return "OpAtomicSMax"
+  elsif op == spv_op_atomic_umax
+    return "OpAtomicUMax"
+  elsif op == spv_op_atomic_and
+    return "OpAtomicAnd"
+  elsif op == spv_op_atomic_or
+    return "OpAtomicOr"
+  elsif op == spv_op_atomic_xor
+    return "OpAtomicXor"
+  elsif op == spv_op_loop_merge
+    return "OpLoopMerge"
+  elsif op == spv_op_selection_merge
+    return "OpSelectionMerge"
+  elsif op == spv_op_label
+    return "OpLabel"
+  elsif op == spv_op_branch
+    return "OpBranch"
+  elsif op == spv_op_branch_conditional
+    return "OpBranchConditional"
+  elsif op == spv_op_return
+    return "OpReturn"
+  elsif op == spv_op_group_non_uniform_elect
+    return "OpGroupNonUniformElect"
+  elsif op == spv_op_group_non_uniform_all
+    return "OpGroupNonUniformAll"
+  elsif op == spv_op_group_non_uniform_any
+    return "OpGroupNonUniformAny"
+  elsif op == spv_op_group_non_uniform_broadcast_first
+    return "OpGroupNonUniformBroadcastFirst"
+  elsif op == spv_op_group_non_uniform_shuffle
+    return "OpGroupNonUniformShuffle"
+  elsif op == spv_op_group_non_uniform_shuffle_xor
+    return "OpGroupNonUniformShuffleXor"
+  elsif op == spv_op_group_non_uniform_shuffle_down
+    return "OpGroupNonUniformShuffleDown"
+  elsif op == spv_op_group_non_uniform_iadd
+    return "OpGroupNonUniformIAdd"
+  elsif op == spv_op_group_non_uniform_fadd
+    return "OpGroupNonUniformFAdd"
+  elsif op == spv_op_group_non_uniform_imul
+    return "OpGroupNonUniformIMul"
+  elsif op == spv_op_group_non_uniform_fmul
+    return "OpGroupNonUniformFMul"
+  elsif op == spv_op_group_non_uniform_smin
+    return "OpGroupNonUniformSMin"
+  elsif op == spv_op_group_non_uniform_umin
+    return "OpGroupNonUniformUMin"
+  elsif op == spv_op_group_non_uniform_fmin
+    return "OpGroupNonUniformFMin"
+  elsif op == spv_op_group_non_uniform_smax
+    return "OpGroupNonUniformSMax"
+  elsif op == spv_op_group_non_uniform_umax
+    return "OpGroupNonUniformUMax"
+  elsif op == spv_op_group_non_uniform_fmax
+    return "OpGroupNonUniformFMax"
+  end
+  "Op(#{op})"
+end
+
+# Disassemble a SPIR-V word stream into human-readable text without external tools.
+def disassemble_spirv(words: Slice[U32]) -> String
+  if words.len < 5 or words[0] != spv_magic
+    return "; Invalid SPIR-V stream\n"
+  end
+  ver = words[1]
+  maj = (ver >> 16) & 0xFF
+  min = (ver >> 8) & 0xFF
+  out = "; SPIR-V\n; Version: #{maj}.#{min}\n; Bound: #{words[3]}\n"
+  pos: Usize = 5
+  while pos < words.len
+    w0 = words[pos]
+    wc = (w0 >> 16).to_usize
+    op = w0 & 0xFFFF
+    if wc == 0 or pos + wc > words.len
+      out = out + "; <truncated instruction at word #{pos}>\n"
+      break
+    end
+    line = spv_opcode_name(op)
+    i: Usize = 1
+    while i < wc
+      line = line + " #{words[pos + i]}"
+      i += 1
+    end
+    out = out + line + "\n"
+    pos += wc
+  end
+  out
 end

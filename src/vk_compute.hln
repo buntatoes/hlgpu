@@ -7,9 +7,20 @@
 # compute limits, manages device/host buffers, pipelines, descriptor sets,
 # command buffers, pipeline barriers, and fence synchronization.
 
+@[cfg(not(windows))]
 extern "C" def vkc_dlopen(filename: Ptr[U8]?, flags: I32) -> Ptr[U8]? = "dlopen"
+@[cfg(not(windows))]
 extern "C" def vkc_dlsym(handle: Ptr[U8], symbol: Ptr[U8]) -> Ptr[U8]? = "dlsym"
+@[cfg(not(windows))]
 extern "C" def vkc_dlclose(handle: Ptr[U8]) -> I32 = "dlclose"
+
+@[cfg(windows)]
+extern "C" def vkc_load_library_a(filename: Ptr[U8]) -> Ptr[U8]? = "LoadLibraryA"
+@[cfg(windows)]
+extern "C" def vkc_get_proc_address(handle: Ptr[U8], symbol: Ptr[U8]) -> Ptr[U8]? = "GetProcAddress"
+@[cfg(windows)]
+extern "C" def vkc_free_library(handle: Ptr[U8]) -> I32 = "FreeLibrary"
+
 extern "C" def vkc_calloc(nmemb: Usize, size: Usize) -> Ptr[U8]? = "calloc"
 extern "C" def vkc_free(ptr: Ptr[U8]?) -> Void = "free"
 extern "C" def vkc_memcpy(dst: Ptr[U8], src: Ptr[U8], n: Usize) -> Ptr[U8] = "memcpy"
@@ -25,8 +36,10 @@ const vkc_stype_submit_info: U32 = 4
 const vkc_stype_mem_alloc: U32 = 5
 const vkc_stype_mapped_mem_range: U32 = 6
 const vkc_stype_fence_create: U32 = 8
+const vkc_stype_query_pool_create: U32 = 11
 const vkc_stype_buffer_create: U32 = 12
 const vkc_stype_shader_module_create: U32 = 16
+const vkc_stype_pipeline_cache_create: U32 = 17
 const vkc_stype_pipeline_stage_create: U32 = 18
 const vkc_stype_compute_pipeline_create: U32 = 29
 const vkc_stype_pipeline_layout_create: U32 = 30
@@ -38,6 +51,11 @@ const vkc_stype_cmd_pool_create: U32 = 39
 const vkc_stype_cmd_buf_alloc: U32 = 40
 const vkc_stype_cmd_buf_begin: U32 = 42
 const vkc_stype_memory_barrier: U32 = 46
+const vkc_stype_phys_dev_features2: U32 = 1000059000
+const vkc_stype_phys_dev_props2: U32 = 1000059001
+const vkc_stype_shader_f16_i8_features: U32 = 1000082000
+const vkc_stype_16bit_storage_features: U32 = 1000083000
+const vkc_stype_subgroup_props: U32 = 1000094000
 
 # Vulkan compute & buffer flags
 const vkc_queue_graphics_bit: U32 = 0x1
@@ -49,7 +67,8 @@ const vkc_desc_type_storage_buffer: U32 = 7
 const vkc_buf_usage_transfer_src: U32 = 0x1
 const vkc_buf_usage_transfer_dst: U32 = 0x2
 const vkc_buf_usage_storage: U32 = 0x20
-const vkc_buf_usage_storage_rw: U32 = 0x23
+const vkc_buf_usage_indirect: U32 = 0x100
+const vkc_buf_usage_storage_rw: U32 = 0x123
 
 const vkc_mem_device_local: U32 = 0x1
 const vkc_mem_host_visible: U32 = 0x2
@@ -58,15 +77,28 @@ const vkc_mem_host_cached: U32 = 0x8
 const vkc_mem_host_vis_coh: U32 = 0x6
 const vkc_mem_host_vis_coh_cached: U32 = 0xE
 
+const vkc_stage_top_of_pipe: U32 = 0x1
+const vkc_stage_draw_indirect: U32 = 0x2
 const vkc_stage_compute: U32 = 0x800
 const vkc_stage_transfer: U32 = 0x1000
+const vkc_stage_bottom_of_pipe: U32 = 0x2000
+const vkc_access_indirect_read: U32 = 0x1
 const vkc_access_shader_read: U32 = 0x20
 const vkc_access_shader_write: U32 = 0x40
 const vkc_access_transfer_read: U32 = 0x800
 const vkc_access_transfer_write: U32 = 0x1000
 
+const vkc_query_type_timestamp: U32 = 2
+const vkc_query_result_64_wait: U32 = 3
+const vkc_max_timestamps: U32 = 64
+
 const vkc_whole_size: U64 = 0xFFFFFFFFFFFFFFFF
 const vkc_max_bindings: U32 = 32
+const vkc_max_spec_entries: U32 = 32
+const vkc_pool_max_blocks: Usize = 32
+const vkc_pool_max_free_spans: Usize = 256
+const vkc_pool_block_size: U64 = 67108864       # 64 MiB per slab
+const vkc_pool_max_suballoc_size: U64 = 33554432 # 32 MiB threshold; larger uses dedicated alloc
 
 @[nogc]
 def vkc_put_u32(b: Ptr[U8], off: Usize, v: U32) -> Void
@@ -101,6 +133,12 @@ end
 @[nogc]
 def vkc_get_u64(b: Ptr[U8], off: Usize) -> U64
   p = bitcast[Ptr[U64]](&b[off])
+  p.*
+end
+
+@[nogc]
+def vkc_get_f32(b: Ptr[U8], off: Usize) -> F32
+  p = bitcast[Ptr[F32]](&b[off])
   p.*
 end
 
@@ -154,6 +192,15 @@ struct VkComputeProps
   non_coherent_atom_size: U64
   device_local_bytes: U64
   compute_queue_family: U32
+  min_storage_buffer_offset_alignment: U64
+  timestamp_period: F32
+  timestamp_valid_bits: U32
+  subgroup_size: U32
+  subgroup_stages: U32
+  subgroup_ops: U32
+  supports_f64: Bool
+  supports_i64: Bool
+  supports_f16: Bool
 end
 
 struct VkBufferHandle
@@ -163,6 +210,36 @@ struct VkBufferHandle
   alloc_size: U64
   host_visible: Bool
   host_coherent: Bool
+  mapped_ptr: Ptr[U8]?
+  mem_offset: U64
+  pool_block: I32
+  owns_buffer: Bool
+end
+
+struct VkMemBlock
+  memory: U64
+  size: U64
+  used: U64
+  mem_type: U32
+  host_visible: Bool
+  host_coherent: Bool
+  mapped_ptr: Ptr[U8]?
+  active: Bool
+end
+
+struct VkMemSpan
+  block_idx: I32
+  offset: U64
+  size: U64
+  active: Bool
+end
+
+struct VkSubAllocStats
+  pool_blocks: U32
+  suballoc_count: U64
+  dedicated_count: U64
+  reused_span_count: U64
+  pooled_bytes: U64
 end
 
 struct VkPipelineHandle
@@ -176,6 +253,7 @@ end
 
 struct VkComputeCtx
   ready: Bool
+  owns_device: Bool
   dl_handle: Ptr[U8]?
   instance: Ptr[U8]?
   phys_dev: Ptr[U8]?
@@ -184,9 +262,17 @@ struct VkComputeCtx
   cmd_pool: U64
   cmd_buf: Ptr[U8]?
   fence: U64
+  query_pool: U64
+  pipeline_cache: U64
+  ts_cursor: U32
   queue_family: U32
   props: VkComputeProps
   mem_props: StaticArray[U8, 520]
+  staging_up: VkBufferHandle
+  staging_down: VkBufferHandle
+  pool_blocks: StaticArray[VkMemBlock, 32]
+  pool_free_spans: StaticArray[VkMemSpan, 256]
+  pool_stats: VkSubAllocStats
 
   # Cached Vulkan function pointers
   fn_destroy_instance: Ptr[U8]?
@@ -204,6 +290,9 @@ struct VkComputeCtx
   fn_invalidate_mem: Ptr[U8]?
   fn_create_shader_module: Ptr[U8]?
   fn_destroy_shader_module: Ptr[U8]?
+  fn_create_pipeline_cache: Ptr[U8]?
+  fn_destroy_pipeline_cache: Ptr[U8]?
+  fn_get_pipeline_cache_data: Ptr[U8]?
   fn_create_desc_set_layout: Ptr[U8]?
   fn_destroy_desc_set_layout: Ptr[U8]?
   fn_create_pipeline_layout: Ptr[U8]?
@@ -218,6 +307,7 @@ struct VkComputeCtx
   fn_create_cmd_pool: Ptr[U8]?
   fn_destroy_cmd_pool: Ptr[U8]?
   fn_alloc_cmd_bufs: Ptr[U8]?
+  fn_free_cmd_bufs: Ptr[U8]?
   fn_reset_cmd_buf: Ptr[U8]?
   fn_begin_cmd_buf: Ptr[U8]?
   fn_end_cmd_buf: Ptr[U8]?
@@ -225,15 +315,47 @@ struct VkComputeCtx
   fn_cmd_bind_desc_sets: Ptr[U8]?
   fn_cmd_push_const: Ptr[U8]?
   fn_cmd_dispatch: Ptr[U8]?
+  fn_cmd_dispatch_indirect: Ptr[U8]?
   fn_cmd_pipeline_barrier: Ptr[U8]?
   fn_cmd_copy_buffer: Ptr[U8]?
   fn_create_fence: Ptr[U8]?
   fn_destroy_fence: Ptr[U8]?
   fn_reset_fences: Ptr[U8]?
   fn_wait_fences: Ptr[U8]?
+  fn_get_fence_status: Ptr[U8]?
   fn_queue_submit: Ptr[U8]?
+  fn_create_query_pool: Ptr[U8]?
+  fn_destroy_query_pool: Ptr[U8]?
+  fn_cmd_reset_query_pool: Ptr[U8]?
+  fn_cmd_write_timestamp: Ptr[U8]?
+  fn_get_query_pool_results: Ptr[U8]?
 end
 
+@[cfg(not(windows))]
+@[nogc]
+def vkc_lib_sym(handle: Ptr[U8], symbol: Ptr[U8]) -> Ptr[U8]?
+  vkc_dlsym(handle, symbol)
+end
+
+@[cfg(windows)]
+@[nogc]
+def vkc_lib_sym(handle: Ptr[U8], symbol: Ptr[U8]) -> Ptr[U8]?
+  vkc_get_proc_address(handle, symbol)
+end
+
+@[cfg(not(windows))]
+@[nogc]
+def vkc_lib_close(handle: Ptr[U8]) -> Void
+  _ = vkc_dlclose(handle)
+end
+
+@[cfg(windows)]
+@[nogc]
+def vkc_lib_close(handle: Ptr[U8]) -> Void
+  _ = vkc_free_library(handle)
+end
+
+@[cfg(not(windows))]
 @[nogc]
 def vkc_open_vulkan_lib() -> Ptr[U8]?
   dl = vkc_dlopen("libvulkan.so.1", vkc_rtld_lazy)
@@ -257,6 +379,12 @@ def vkc_open_vulkan_lib() -> Ptr[U8]?
     return dl5
   end
   vkc_dlopen("libMoltenVK.dylib", vkc_rtld_lazy)
+end
+
+@[cfg(windows)]
+@[nogc]
+def vkc_open_vulkan_lib() -> Ptr[U8]?
+  vkc_load_library_a("vulkan-1.dll")
 end
 
 @[nogc]
@@ -296,6 +424,50 @@ def vkc_compute_vram_bytes(mem_props: Ptr[U8]) -> U64
 end
 
 @[nogc]
+def vkc_align_up(val: U64, align: U64) -> U64
+  if align <= 1
+    return val
+  end
+  rem = val % align
+  if rem == 0
+    return val
+  end
+  val + (align - rem)
+end
+
+@[nogc]
+def vkc_destroy_pool_blocks(ctx: Ptr[VkComputeCtx]) -> Void
+  dev_opt = ctx.device
+  if dev_opt == nil
+    return
+  end
+  dev: Ptr[U8] = dev_opt
+  um_opt = ctx.fn_unmap_mem
+  fm_opt = ctx.fn_free_mem
+  i: Usize = 0
+  while i < vkc_pool_max_blocks
+    blk = ctx.pool_blocks[i]
+    if blk.active
+      if blk.mapped_ptr != nil and blk.memory != 0 and um_opt != nil
+        um = bitcast[@[nogc] Fn(Ptr[U8], U64) -> Void](um_opt)
+        um(dev, blk.memory)
+      end
+      if blk.memory != 0 and fm_opt != nil
+        fm = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](fm_opt)
+        fm(dev, blk.memory, nil)
+      end
+      ctx.pool_blocks[i] = VkMemBlock.zero()
+    end
+    i += 1
+  end
+  si: Usize = 0
+  while si < vkc_pool_max_free_spans
+    ctx.pool_free_spans[si] = VkMemSpan.zero()
+    si += 1
+  end
+end
+
+@[nogc]
 def vkc_destroy(ctx: Ptr[VkComputeCtx]) -> Void
   dev_opt = ctx.device
   if dev_opt != nil
@@ -304,6 +476,25 @@ def vkc_destroy(ctx: Ptr[VkComputeCtx]) -> Void
     if wi_opt != nil
       wi = bitcast[@[nogc] Fn(Ptr[U8]) -> I32](wi_opt)
       _ = wi(dev)
+    end
+    if ctx.staging_up.buffer != 0 or ctx.staging_up.memory != 0
+      vkc_destroy_buffer(ctx, &ctx.staging_up)
+    end
+    if ctx.staging_down.buffer != 0 or ctx.staging_down.memory != 0
+      vkc_destroy_buffer(ctx, &ctx.staging_down)
+    end
+    vkc_destroy_pool_blocks(ctx)
+    dpc_opt = ctx.fn_destroy_pipeline_cache
+    if ctx.pipeline_cache != 0 and dpc_opt != nil
+      dpc = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](dpc_opt)
+      dpc(dev, ctx.pipeline_cache, nil)
+      ctx.pipeline_cache = 0
+    end
+    dqp_opt = ctx.fn_destroy_query_pool
+    if ctx.query_pool != 0 and dqp_opt != nil
+      dqp = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](dqp_opt)
+      dqp(dev, ctx.query_pool, nil)
+      ctx.query_pool = 0
     end
     df_opt = ctx.fn_destroy_fence
     if ctx.fence != 0 and df_opt != nil
@@ -318,37 +509,311 @@ def vkc_destroy(ctx: Ptr[VkComputeCtx]) -> Void
       ctx.cmd_pool = 0
       ctx.cmd_buf = nil
     end
-    dd_opt = ctx.fn_destroy_device
-    if dd_opt != nil
-      dd = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?) -> Void](dd_opt)
-      dd(dev, nil)
+    if ctx.owns_device
+      dd_opt = ctx.fn_destroy_device
+      if dd_opt != nil
+        dd = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?) -> Void](dd_opt)
+        dd(dev, nil)
+      end
     end
     ctx.device = nil
     ctx.queue = nil
   end
 
-  inst_opt = ctx.instance
-  if inst_opt != nil
-    inst: Ptr[U8] = inst_opt
-    di_opt = ctx.fn_destroy_instance
-    if di_opt != nil
-      di = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?) -> Void](di_opt)
-      di(inst, nil)
+  if ctx.owns_device
+    inst_opt = ctx.instance
+    if inst_opt != nil
+      inst: Ptr[U8] = inst_opt
+      di_opt = ctx.fn_destroy_instance
+      if di_opt != nil
+        di = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?) -> Void](di_opt)
+        di(inst, nil)
+      end
+      ctx.instance = nil
     end
+  else
     ctx.instance = nil
   end
 
   dl_opt = ctx.dl_handle
   if dl_opt != nil
-    _ = vkc_dlclose(dl_opt)
+    vkc_lib_close(dl_opt)
     ctx.dl_handle = nil
   end
   ctx.ready = false
 end
 
 @[nogc]
+def vkc_populate_props(
+  inst: Ptr[U8],
+  get_iproc: @[nogc] Fn(Ptr[U8]?, Ptr[U8]) -> Ptr[U8]?,
+  pdev: Ptr[U8],
+  qf: U32,
+  ts_valid_bits: U32,
+  props_buf: Ptr[U8],
+  mem_props: Ptr[U8],
+  has_f16_ext: Bool,
+  out_props: Ptr[VkComputeProps]
+) -> Void
+  out_props.* = VkComputeProps.zero()
+  api_ver = vkc_get_u32(props_buf, 0)
+  out_props.api_major = (api_ver >> 22) & 0x7F
+  out_props.api_minor = (api_ver >> 12) & 0x3FF
+  out_props.api_patch = api_ver & 0xFFF
+  out_props.vendor_id = vkc_get_u32(props_buf, 8)
+  out_props.device_id = vkc_get_u32(props_buf, 12)
+  out_props.device_type = vkc_get_u32(props_buf, 16)
+  out_props.device_name_len = vkc_copy_cstr_256(&out_props.device_name[0], &props_buf[20])
+  out_props.max_storage_buffer_range = vkc_get_u32(props_buf, 324)
+  out_props.max_push_constants_size = vkc_get_u32(props_buf, 328)
+  out_props.max_compute_shared_memory_size = vkc_get_u32(props_buf, 512)
+  out_props.max_workgroup_count_x = vkc_get_u32(props_buf, 516)
+  out_props.max_workgroup_count_y = vkc_get_u32(props_buf, 520)
+  out_props.max_workgroup_count_z = vkc_get_u32(props_buf, 524)
+  out_props.max_workgroup_invocations = vkc_get_u32(props_buf, 528)
+  out_props.max_workgroup_size_x = vkc_get_u32(props_buf, 532)
+  out_props.max_workgroup_size_y = vkc_get_u32(props_buf, 536)
+  out_props.max_workgroup_size_z = vkc_get_u32(props_buf, 540)
+  out_props.min_storage_buffer_offset_alignment = vkc_get_u64(props_buf, 624)
+  out_props.timestamp_period = vkc_get_f32(props_buf, 720)
+  out_props.timestamp_valid_bits = ts_valid_bits
+  out_props.non_coherent_atom_size = vkc_get_u64(props_buf, 792)
+  out_props.device_local_bytes = vkc_compute_vram_bytes(mem_props)
+  out_props.compute_queue_family = qf
+
+  # Query Vulkan 1.1 subgroup properties when vkGetPhysicalDeviceProperties2 is available
+  gp2_opt = get_iproc(inst, "vkGetPhysicalDeviceProperties2")
+  if gp2_opt != nil and (out_props.api_major > 1 or out_props.api_minor >= 1)
+    get_props2 = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Void](gp2_opt)
+    sgp = StaticArray[U8, 32].zero()
+    vkc_put_u32(&sgp[0], 0, vkc_stype_subgroup_props)
+    p2 = StaticArray[U8, 848].zero()
+    vkc_put_u32(&p2[0], 0, vkc_stype_phys_dev_props2)
+    vkc_put_ptr(&p2[0], 8, &sgp[0])
+    get_props2(pdev, &p2[0])
+    out_props.subgroup_size = vkc_get_u32(&sgp[0], 16)
+    out_props.subgroup_stages = vkc_get_u32(&sgp[0], 20)
+    out_props.subgroup_ops = vkc_get_u32(&sgp[0], 24)
+  end
+
+  # Query core features (shaderFloat64 / shaderInt64)
+  gf_opt = get_iproc(inst, "vkGetPhysicalDeviceFeatures")
+  if gf_opt != nil
+    get_feats = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Void](gf_opt)
+    fbuf = StaticArray[U8, 224].zero()
+    get_feats(pdev, &fbuf[0])
+    out_props.supports_f64 = vkc_get_u32(&fbuf[0], 156) != 0
+    out_props.supports_i64 = vkc_get_u32(&fbuf[0], 160) != 0
+  end
+
+  # Query 16-bit storage & float16 shader features when Vulkan 1.1+ and extension is present
+  gf2_opt = get_iproc(inst, "vkGetPhysicalDeviceFeatures2")
+  if gf2_opt != nil and has_f16_ext and (out_props.api_major > 1 or out_props.api_minor >= 1)
+    get_feats2 = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Void](gf2_opt)
+    f16_s = StaticArray[U8, 32].zero()
+    vkc_put_u32(&f16_s[0], 0, vkc_stype_16bit_storage_features)
+    f16_f = StaticArray[U8, 24].zero()
+    vkc_put_u32(&f16_f[0], 0, vkc_stype_shader_f16_i8_features)
+    vkc_put_ptr(&f16_f[0], 8, &f16_s[0])
+    f2 = StaticArray[U8, 240].zero()
+    vkc_put_u32(&f2[0], 0, vkc_stype_phys_dev_features2)
+    vkc_put_ptr(&f2[0], 8, &f16_f[0])
+    get_feats2(pdev, &f2[0])
+    if vkc_get_u32(&f16_s[0], 16) != 0 and vkc_get_u32(&f16_f[0], 16) != 0
+      out_props.supports_f16 = true
+    end
+  end
+end
+
+@[nogc]
+def vkc_enumerate_devices(out_props: Ptr[VkComputeProps], max_count: U32) -> U32
+  if max_count == 0
+    return 0
+  end
+  dl_opt = vkc_open_vulkan_lib()
+  if dl_opt == nil
+    return 0
+  end
+  dl: Ptr[U8] = dl_opt
+
+  gipa_opt = vkc_lib_sym(dl, "vkGetInstanceProcAddr")
+  if gipa_opt == nil
+    vkc_lib_close(dl)
+    return 0
+  end
+  get_iproc = bitcast[@[nogc] Fn(Ptr[U8]?, Ptr[U8]) -> Ptr[U8]?](gipa_opt)
+
+  has_portability_enum = false
+  enum_iext_opt = get_iproc(nil, "vkEnumerateInstanceExtensionProperties")
+  if enum_iext_opt != nil
+    enum_iext = bitcast[@[nogc] Fn(Ptr[U8]?, Ptr[U32], Ptr[U8]?) -> I32](enum_iext_opt)
+    ecnt: U32 = 0
+    if enum_iext(nil, &ecnt, nil) == 0 and ecnt > 0
+      ebuf_opt = vkc_calloc(ecnt.to_usize, 260)
+      if ebuf_opt != nil
+        ebuf: Ptr[U8] = ebuf_opt
+        if enum_iext(nil, &ecnt, ebuf) == 0
+          ei: U32 = 0
+          while ei < ecnt
+            if vkc_cstr_eq(&ebuf[ei.to_usize * 260], "VK_KHR_portability_enumeration")
+              has_portability_enum = true
+              break
+            end
+            ei += 1
+          end
+        end
+        vkc_free(ebuf_opt)
+      end
+    end
+  end
+
+  ci_opt = get_iproc(nil, "vkCreateInstance")
+  if ci_opt == nil
+    vkc_lib_close(dl)
+    return 0
+  end
+  create_inst = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?, Ptr[Ptr[U8]?]) -> I32](ci_opt)
+
+  app = StaticArray[U8, 48].zero()
+  vkc_put_u32(&app[0], 0, vkc_stype_app_info)
+  vkc_put_ptr(&app[0], 16, "hlgpu")
+  vkc_put_u32(&app[0], 24, 1)
+  vkc_put_ptr(&app[0], 32, "hlgpu")
+  vkc_put_u32(&app[0], 40, 1)
+  vkc_put_u32(&app[0], 44, (1 << 22) | (1 << 12))
+
+  port_exts = StaticArray[Ptr[U8]?, 1].zero()
+  port_exts[0] = "VK_KHR_portability_enumeration"
+
+  ici = StaticArray[U8, 64].zero()
+  vkc_put_u32(&ici[0], 0, vkc_stype_inst_create)
+  vkc_put_ptr(&ici[0], 24, &app[0])
+  if has_portability_enum
+    vkc_put_u32(&ici[0], 16, 1)
+    vkc_put_u32(&ici[0], 48, 1)
+    vkc_put_ptr(&ici[0], 56, bitcast[Ptr[U8]](&port_exts[0]))
+  end
+
+  inst_opt: Ptr[U8]? = nil
+  if create_inst(&ici[0], nil, &inst_opt) != 0 or inst_opt == nil
+    vkc_put_u32(&app[0], 44, 1 << 22)
+    if create_inst(&ici[0], nil, &inst_opt) != 0 or inst_opt == nil
+      vkc_lib_close(dl)
+      return 0
+    end
+  end
+  if inst_opt == nil
+    vkc_lib_close(dl)
+    return 0
+  end
+  inst: Ptr[U8] = inst_opt
+  di_opt = get_iproc(inst, "vkDestroyInstance")
+  ep_opt = get_iproc(inst, "vkEnumeratePhysicalDevices")
+  gp_opt = get_iproc(inst, "vkGetPhysicalDeviceProperties")
+  gq_opt = get_iproc(inst, "vkGetPhysicalDeviceQueueFamilyProperties")
+  gm_opt = get_iproc(inst, "vkGetPhysicalDeviceMemoryProperties")
+  ed_opt = get_iproc(inst, "vkEnumerateDeviceExtensionProperties")
+
+  found: U32 = 0
+  if ep_opt != nil and gp_opt != nil and gq_opt != nil and gm_opt != nil
+    enum_phys = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U32], Ptr[Ptr[U8]?]?) -> I32](ep_opt)
+    get_props = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Void](gp_opt)
+    get_qprops = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U32], Ptr[U8]?) -> Void](gq_opt)
+    get_mprops = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Void](gm_opt)
+
+    dcount: U32 = 0
+    if enum_phys(inst, &dcount, nil) == 0 and dcount > 0
+      if dcount > 16
+        dcount = 16
+      end
+      devs = StaticArray[Ptr[U8]?, 16].zero()
+      if enum_phys(inst, &dcount, &devs[0]) == 0
+        props_buf = StaticArray[U8, 840].zero()
+        mem_buf = StaticArray[U8, 520].zero()
+        qbuf = StaticArray[U8, 384].zero()
+        di: U32 = 0
+        while di < dcount and found < max_count
+          cand_opt = devs[di.to_usize]
+          if cand_opt != nil
+            cand: Ptr[U8] = cand_opt
+            qcnt: U32 = 0
+            get_qprops(cand, &qcnt, nil)
+            if qcnt > 16
+              qcnt = 16
+            end
+            if qcnt > 0
+              get_qprops(cand, &qcnt, &qbuf[0])
+              found_qf: I32 = -1
+              dedicated_qf: I32 = -1
+              qi: U32 = 0
+              while qi < qcnt
+                qflags = vkc_get_u32(&qbuf[0], qi.to_usize * 24)
+                qcount_i = vkc_get_u32(&qbuf[0], qi.to_usize * 24 + 4)
+                if qcount_i > 0 and (qflags & vkc_queue_compute_bit) != 0
+                  if found_qf < 0
+                    found_qf = qi.to_i32
+                  end
+                  if (qflags & vkc_queue_graphics_bit) == 0 and dedicated_qf < 0
+                    dedicated_qf = qi.to_i32
+                  end
+                end
+                qi += 1
+              end
+              if dedicated_qf >= 0
+                found_qf = dedicated_qf
+              end
+              if found_qf >= 0
+                ts_bits = vkc_get_u32(&qbuf[0], found_qf.to_usize * 24 + 8)
+                has_f16_ext = false
+                if ed_opt != nil
+                  enum_dext = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?, Ptr[U32], Ptr[U8]?) -> I32](ed_opt)
+                  decnt: U32 = 0
+                  if enum_dext(cand, nil, &decnt, nil) == 0 and decnt > 0
+                    debuf_opt = vkc_calloc(decnt.to_usize, 260)
+                    if debuf_opt != nil
+                      debuf: Ptr[U8] = debuf_opt
+                      if enum_dext(cand, nil, &decnt, debuf) == 0
+                        dei: U32 = 0
+                        while dei < decnt
+                          if vkc_cstr_eq(&debuf[dei.to_usize * 260], "VK_KHR_shader_float16_int8")
+                            has_f16_ext = true
+                            break
+                          end
+                          dei += 1
+                        end
+                      end
+                      vkc_free(debuf_opt)
+                    end
+                  end
+                end
+                get_props(cand, &props_buf[0])
+                get_mprops(cand, &mem_buf[0])
+                vkc_populate_props(
+                  inst, get_iproc, cand, found_qf.to_u32, ts_bits,
+                  &props_buf[0], &mem_buf[0], has_f16_ext, &out_props[found.to_usize]
+                )
+                found += 1
+              end
+            end
+          end
+          di += 1
+        end
+      end
+    end
+  end
+
+  if di_opt != nil
+    di_fn = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?) -> Void](di_opt)
+    di_fn(inst, nil)
+  end
+  vkc_lib_close(dl)
+  found
+end
+
+@[nogc]
 def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   ctx.* = VkComputeCtx.zero()
+  ctx.owns_device = true
 
   dl_opt = vkc_open_vulkan_lib()
   if dl_opt == nil
@@ -357,7 +822,7 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   dl: Ptr[U8] = dl_opt
   ctx.dl_handle = dl
 
-  gipa_opt = vkc_dlsym(dl, "vkGetInstanceProcAddr")
+  gipa_opt = vkc_lib_sym(dl, "vkGetInstanceProcAddr")
   if gipa_opt == nil
     vkc_destroy(ctx)
     return false
@@ -470,6 +935,7 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   best_score: I32 = -1
   best_dev: Ptr[U8]? = nil
   best_qf: U32 = 0
+  best_ts_bits: U32 = 0
   props_buf = StaticArray[U8, 840].zero()
   qbuf = StaticArray[U8, 384].zero()
 
@@ -522,6 +988,7 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
               best_score = score
               best_dev = cand
               best_qf = found_qf.to_u32
+              best_ts_bits = vkc_get_u32(&qbuf[0], found_qf.to_usize * 24 + 8)
             end
           end
         end
@@ -538,34 +1005,9 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   ctx.phys_dev = pdev
   ctx.queue_family = best_qf
 
-  # Populate device properties and compute limits
-  get_props(pdev, &props_buf[0])
-  get_mprops(pdev, &ctx.mem_props[0])
-
-  api_ver = vkc_get_u32(&props_buf[0], 0)
-  ctx.props.api_major = (api_ver >> 22) & 0x7F
-  ctx.props.api_minor = (api_ver >> 12) & 0x3FF
-  ctx.props.api_patch = api_ver & 0xFFF
-  ctx.props.vendor_id = vkc_get_u32(&props_buf[0], 8)
-  ctx.props.device_id = vkc_get_u32(&props_buf[0], 12)
-  ctx.props.device_type = vkc_get_u32(&props_buf[0], 16)
-  ctx.props.device_name_len = vkc_copy_cstr_256(&ctx.props.device_name[0], &props_buf[20])
-  ctx.props.max_storage_buffer_range = vkc_get_u32(&props_buf[0], 324)
-  ctx.props.max_push_constants_size = vkc_get_u32(&props_buf[0], 328)
-  ctx.props.max_compute_shared_memory_size = vkc_get_u32(&props_buf[0], 512)
-  ctx.props.max_workgroup_count_x = vkc_get_u32(&props_buf[0], 516)
-  ctx.props.max_workgroup_count_y = vkc_get_u32(&props_buf[0], 520)
-  ctx.props.max_workgroup_count_z = vkc_get_u32(&props_buf[0], 524)
-  ctx.props.max_workgroup_invocations = vkc_get_u32(&props_buf[0], 528)
-  ctx.props.max_workgroup_size_x = vkc_get_u32(&props_buf[0], 532)
-  ctx.props.max_workgroup_size_y = vkc_get_u32(&props_buf[0], 536)
-  ctx.props.max_workgroup_size_z = vkc_get_u32(&props_buf[0], 540)
-  ctx.props.non_coherent_atom_size = vkc_get_u64(&props_buf[0], 792)
-  ctx.props.device_local_bytes = vkc_compute_vram_bytes(&ctx.mem_props[0])
-  ctx.props.compute_queue_family = best_qf
-
-  # Check whether VK_KHR_portability_subset must be enabled (MoltenVK)
+  # Probe device extensions (MoltenVK portability subset & float16/int8)
   has_port_subset = false
+  has_f16_ext = false
   if ed_opt != nil
     enum_dext = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]?, Ptr[U32], Ptr[U8]?) -> I32](ed_opt)
     decnt: U32 = 0
@@ -578,7 +1020,8 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
           while dei < decnt
             if vkc_cstr_eq(&debuf[dei.to_usize * 260], "VK_KHR_portability_subset")
               has_port_subset = true
-              break
+            elsif vkc_cstr_eq(&debuf[dei.to_usize * 260], "VK_KHR_shader_float16_int8")
+              has_f16_ext = true
             end
             dei += 1
           end
@@ -588,7 +1031,15 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
     end
   end
 
-  # Create logical VkDevice with 1 compute queue
+  # Populate device properties, compute limits, subgroup info, and supported features
+  get_props(pdev, &props_buf[0])
+  get_mprops(pdev, &ctx.mem_props[0])
+  vkc_populate_props(
+    inst, get_iproc, pdev, best_qf, best_ts_bits,
+    &props_buf[0], &ctx.mem_props[0], has_f16_ext, &ctx.props
+  )
+
+  # Create logical VkDevice with 1 compute queue and supported extended scalar features
   qprio: F32 = 1.0.to_f32
   dqci = StaticArray[U8, 40].zero()
   vkc_put_u32(&dqci[0], 0, vkc_stype_dev_queue_create)
@@ -596,16 +1047,47 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   vkc_put_u32(&dqci[0], 24, 1)
   vkc_put_ptr(&dqci[0], 32, bitcast[Ptr[U8]](&qprio))
 
-  dev_exts = StaticArray[Ptr[U8]?, 1].zero()
-  dev_exts[0] = "VK_KHR_portability_subset"
+  dev_exts = StaticArray[Ptr[U8]?, 2].zero()
+  dev_ext_cnt: U32 = 0
+  if has_port_subset
+    dev_exts[dev_ext_cnt.to_usize] = "VK_KHR_portability_subset"
+    dev_ext_cnt += 1
+  end
+  if ctx.props.supports_f16 and has_f16_ext
+    dev_exts[dev_ext_cnt.to_usize] = "VK_KHR_shader_float16_int8"
+    dev_ext_cnt += 1
+  end
+
+  enabled_feats = StaticArray[U8, 224].zero()
+  if ctx.props.supports_f64
+    vkc_put_u32(&enabled_feats[0], 156, 1)
+  end
+  if ctx.props.supports_i64
+    vkc_put_u32(&enabled_feats[0], 160, 1)
+  end
+
+  f16_storage = StaticArray[U8, 32].zero()
+  vkc_put_u32(&f16_storage[0], 0, vkc_stype_16bit_storage_features)
+  vkc_put_u32(&f16_storage[0], 16, 1) # storageBuffer16BitAccess
+
+  f16_shader = StaticArray[U8, 24].zero()
+  vkc_put_u32(&f16_shader[0], 0, vkc_stype_shader_f16_i8_features)
+  vkc_put_ptr(&f16_shader[0], 8, &f16_storage[0])
+  vkc_put_u32(&f16_shader[0], 16, 1) # shaderFloat16
 
   dci = StaticArray[U8, 72].zero()
   vkc_put_u32(&dci[0], 0, vkc_stype_dev_create)
+  if ctx.props.supports_f16 and has_f16_ext
+    vkc_put_ptr(&dci[0], 8, &f16_shader[0])
+  end
   vkc_put_u32(&dci[0], 20, 1)
   vkc_put_ptr(&dci[0], 24, &dqci[0])
-  if has_port_subset
-    vkc_put_u32(&dci[0], 48, 1)
+  if dev_ext_cnt > 0
+    vkc_put_u32(&dci[0], 48, dev_ext_cnt)
     vkc_put_ptr(&dci[0], 56, bitcast[Ptr[U8]](&dev_exts[0]))
+  end
+  if ctx.props.supports_f64 or ctx.props.supports_i64
+    vkc_put_ptr(&dci[0], 64, &enabled_feats[0])
   end
 
   dev_opt: Ptr[U8]? = nil
@@ -633,6 +1115,9 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   ctx.fn_invalidate_mem = get_dproc(dev, "vkInvalidateMappedMemoryRanges")
   ctx.fn_create_shader_module = get_dproc(dev, "vkCreateShaderModule")
   ctx.fn_destroy_shader_module = get_dproc(dev, "vkDestroyShaderModule")
+  ctx.fn_create_pipeline_cache = get_dproc(dev, "vkCreatePipelineCache")
+  ctx.fn_destroy_pipeline_cache = get_dproc(dev, "vkDestroyPipelineCache")
+  ctx.fn_get_pipeline_cache_data = get_dproc(dev, "vkGetPipelineCacheData")
   ctx.fn_create_desc_set_layout = get_dproc(dev, "vkCreateDescriptorSetLayout")
   ctx.fn_destroy_desc_set_layout = get_dproc(dev, "vkDestroyDescriptorSetLayout")
   ctx.fn_create_pipeline_layout = get_dproc(dev, "vkCreatePipelineLayout")
@@ -647,6 +1132,7 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   ctx.fn_create_cmd_pool = get_dproc(dev, "vkCreateCommandPool")
   ctx.fn_destroy_cmd_pool = get_dproc(dev, "vkDestroyCommandPool")
   ctx.fn_alloc_cmd_bufs = get_dproc(dev, "vkAllocateCommandBuffers")
+  ctx.fn_free_cmd_bufs = get_dproc(dev, "vkFreeCommandBuffers")
   ctx.fn_reset_cmd_buf = get_dproc(dev, "vkResetCommandBuffer")
   ctx.fn_begin_cmd_buf = get_dproc(dev, "vkBeginCommandBuffer")
   ctx.fn_end_cmd_buf = get_dproc(dev, "vkEndCommandBuffer")
@@ -654,13 +1140,20 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
   ctx.fn_cmd_bind_desc_sets = get_dproc(dev, "vkCmdBindDescriptorSets")
   ctx.fn_cmd_push_const = get_dproc(dev, "vkCmdPushConstants")
   ctx.fn_cmd_dispatch = get_dproc(dev, "vkCmdDispatch")
+  ctx.fn_cmd_dispatch_indirect = get_dproc(dev, "vkCmdDispatchIndirect")
   ctx.fn_cmd_pipeline_barrier = get_dproc(dev, "vkCmdPipelineBarrier")
   ctx.fn_cmd_copy_buffer = get_dproc(dev, "vkCmdCopyBuffer")
   ctx.fn_create_fence = get_dproc(dev, "vkCreateFence")
   ctx.fn_destroy_fence = get_dproc(dev, "vkDestroyFence")
   ctx.fn_reset_fences = get_dproc(dev, "vkResetFences")
   ctx.fn_wait_fences = get_dproc(dev, "vkWaitForFences")
+  ctx.fn_get_fence_status = get_dproc(dev, "vkGetFenceStatus")
   ctx.fn_queue_submit = get_dproc(dev, "vkQueueSubmit")
+  ctx.fn_create_query_pool = get_dproc(dev, "vkCreateQueryPool")
+  ctx.fn_destroy_query_pool = get_dproc(dev, "vkDestroyQueryPool")
+  ctx.fn_cmd_reset_query_pool = get_dproc(dev, "vkCmdResetQueryPool")
+  ctx.fn_cmd_write_timestamp = get_dproc(dev, "vkCmdWriteTimestamp")
+  ctx.fn_get_query_pool_results = get_dproc(dev, "vkGetQueryPoolResults")
 
   if get_q_opt == nil or ctx.fn_create_buffer == nil or ctx.fn_alloc_mem == nil or \
      ctx.fn_create_shader_module == nil or ctx.fn_create_desc_set_layout == nil or \
@@ -728,7 +1221,486 @@ def vkc_init(ctx: Ptr[VkComputeCtx], preferred_device_index: I32) -> Bool
     return false
   end
 
+  # Timestamp query pool (64 slots) if compute queue supports timestamps
+  cqp_opt = ctx.fn_create_query_pool
+  if ctx.props.timestamp_valid_bits > 0 and cqp_opt != nil
+    cqp = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](cqp_opt)
+    qpci = StaticArray[U8, 32].zero()
+    vkc_put_u32(&qpci[0], 0, vkc_stype_query_pool_create)
+    vkc_put_u32(&qpci[0], 20, vkc_query_type_timestamp)
+    vkc_put_u32(&qpci[0], 24, vkc_max_timestamps)
+    _ = cqp(dev, &qpci[0], nil, &ctx.query_pool)
+  end
+
+  # Pipeline cache for driver shader ISA reuse (VkPipelineCacheCreateInfo is 40 bytes)
+  cpc_opt = ctx.fn_create_pipeline_cache
+  if cpc_opt != nil
+    cpc = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](cpc_opt)
+    pcci = StaticArray[U8, 40].zero()
+    vkc_put_u32(&pcci[0], 0, vkc_stype_pipeline_cache_create)
+    _ = cpc(dev, &pcci[0], nil, &ctx.pipeline_cache)
+  end
+
   ctx.ready = true
+  true
+end
+
+# Attach hlgpu to an existing external Vulkan instance/device/queue (e.g. from hlgraphics).
+# On destroy, only hlgpu-owned command pool, fence, query pool, pipeline cache, staging,
+# and sub-allocator blocks are freed; the external VkDevice and VkInstance remain owned by the caller.
+@[nogc]
+def vkc_init_external(
+  ctx: Ptr[VkComputeCtx],
+  instance: Ptr[U8],
+  phys_dev: Ptr[U8],
+  device: Ptr[U8],
+  queue: Ptr[U8],
+  queue_family: U32
+) -> Bool
+  ctx.* = VkComputeCtx.zero()
+  ctx.owns_device = false
+
+  dl_opt = vkc_open_vulkan_lib()
+  if dl_opt == nil
+    return false
+  end
+  dl: Ptr[U8] = dl_opt
+  ctx.dl_handle = dl
+
+  gipa_opt = vkc_lib_sym(dl, "vkGetInstanceProcAddr")
+  if gipa_opt == nil
+    vkc_destroy(ctx)
+    return false
+  end
+  get_iproc = bitcast[@[nogc] Fn(Ptr[U8]?, Ptr[U8]) -> Ptr[U8]?](gipa_opt)
+
+  ctx.instance = instance
+  ctx.phys_dev = phys_dev
+  ctx.device = device
+  ctx.queue = queue
+  ctx.queue_family = queue_family
+
+  gp_opt = get_iproc(instance, "vkGetPhysicalDeviceProperties")
+  gq_opt = get_iproc(instance, "vkGetPhysicalDeviceQueueFamilyProperties")
+  gm_opt = get_iproc(instance, "vkGetPhysicalDeviceMemoryProperties")
+  gdpa_opt = get_iproc(instance, "vkGetDeviceProcAddr")
+  if gp_opt == nil or gq_opt == nil or gm_opt == nil or gdpa_opt == nil
+    vkc_destroy(ctx)
+    return false
+  end
+
+  get_props = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Void](gp_opt)
+  get_qprops = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U32], Ptr[U8]?) -> Void](gq_opt)
+  get_mprops = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Void](gm_opt)
+  get_dproc = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> Ptr[U8]?](gdpa_opt)
+
+  ts_bits: U32 = 0
+  qcnt: U32 = 0
+  get_qprops(phys_dev, &qcnt, nil)
+  if qcnt > 16
+    qcnt = 16
+  end
+  if qcnt > 0 and queue_family < qcnt
+    qbuf = StaticArray[U8, 384].zero()
+    get_qprops(phys_dev, &qcnt, &qbuf[0])
+    ts_bits = vkc_get_u32(&qbuf[0], queue_family.to_usize * 24 + 8)
+  end
+
+  props_buf = StaticArray[U8, 840].zero()
+  get_props(phys_dev, &props_buf[0])
+  get_mprops(phys_dev, &ctx.mem_props[0])
+  vkc_populate_props(
+    instance, get_iproc, phys_dev, queue_family, ts_bits,
+    &props_buf[0], &ctx.mem_props[0], false, &ctx.props
+  )
+
+  ctx.fn_device_wait_idle = get_dproc(device, "vkDeviceWaitIdle")
+  ctx.fn_create_buffer = get_dproc(device, "vkCreateBuffer")
+  ctx.fn_destroy_buffer = get_dproc(device, "vkDestroyBuffer")
+  ctx.fn_get_buf_mem_req = get_dproc(device, "vkGetBufferMemoryRequirements")
+  ctx.fn_bind_buf_mem = get_dproc(device, "vkBindBufferMemory")
+  ctx.fn_alloc_mem = get_dproc(device, "vkAllocateMemory")
+  ctx.fn_free_mem = get_dproc(device, "vkFreeMemory")
+  ctx.fn_map_mem = get_dproc(device, "vkMapMemory")
+  ctx.fn_unmap_mem = get_dproc(device, "vkUnmapMemory")
+  ctx.fn_flush_mem = get_dproc(device, "vkFlushMappedMemoryRanges")
+  ctx.fn_invalidate_mem = get_dproc(device, "vkInvalidateMappedMemoryRanges")
+  ctx.fn_create_shader_module = get_dproc(device, "vkCreateShaderModule")
+  ctx.fn_destroy_shader_module = get_dproc(device, "vkDestroyShaderModule")
+  ctx.fn_create_pipeline_cache = get_dproc(device, "vkCreatePipelineCache")
+  ctx.fn_destroy_pipeline_cache = get_dproc(device, "vkDestroyPipelineCache")
+  ctx.fn_get_pipeline_cache_data = get_dproc(device, "vkGetPipelineCacheData")
+  ctx.fn_create_desc_set_layout = get_dproc(device, "vkCreateDescriptorSetLayout")
+  ctx.fn_destroy_desc_set_layout = get_dproc(device, "vkDestroyDescriptorSetLayout")
+  ctx.fn_create_pipeline_layout = get_dproc(device, "vkCreatePipelineLayout")
+  ctx.fn_destroy_pipeline_layout = get_dproc(device, "vkDestroyPipelineLayout")
+  ctx.fn_create_compute_pipelines = get_dproc(device, "vkCreateComputePipelines")
+  ctx.fn_destroy_pipeline = get_dproc(device, "vkDestroyPipeline")
+  ctx.fn_create_desc_pool = get_dproc(device, "vkCreateDescriptorPool")
+  ctx.fn_destroy_desc_pool = get_dproc(device, "vkDestroyDescriptorPool")
+  ctx.fn_alloc_desc_sets = get_dproc(device, "vkAllocateDescriptorSets")
+  ctx.fn_free_desc_sets = get_dproc(device, "vkFreeDescriptorSets")
+  ctx.fn_update_desc_sets = get_dproc(device, "vkUpdateDescriptorSets")
+  ctx.fn_create_cmd_pool = get_dproc(device, "vkCreateCommandPool")
+  ctx.fn_destroy_cmd_pool = get_dproc(device, "vkDestroyCommandPool")
+  ctx.fn_alloc_cmd_bufs = get_dproc(device, "vkAllocateCommandBuffers")
+  ctx.fn_free_cmd_bufs = get_dproc(device, "vkFreeCommandBuffers")
+  ctx.fn_reset_cmd_buf = get_dproc(device, "vkResetCommandBuffer")
+  ctx.fn_begin_cmd_buf = get_dproc(device, "vkBeginCommandBuffer")
+  ctx.fn_end_cmd_buf = get_dproc(device, "vkEndCommandBuffer")
+  ctx.fn_cmd_bind_pipe = get_dproc(device, "vkCmdBindPipeline")
+  ctx.fn_cmd_bind_desc_sets = get_dproc(device, "vkCmdBindDescriptorSets")
+  ctx.fn_cmd_push_const = get_dproc(device, "vkCmdPushConstants")
+  ctx.fn_cmd_dispatch = get_dproc(device, "vkCmdDispatch")
+  ctx.fn_cmd_dispatch_indirect = get_dproc(device, "vkCmdDispatchIndirect")
+  ctx.fn_cmd_pipeline_barrier = get_dproc(device, "vkCmdPipelineBarrier")
+  ctx.fn_cmd_copy_buffer = get_dproc(device, "vkCmdCopyBuffer")
+  ctx.fn_create_fence = get_dproc(device, "vkCreateFence")
+  ctx.fn_destroy_fence = get_dproc(device, "vkDestroyFence")
+  ctx.fn_reset_fences = get_dproc(device, "vkResetFences")
+  ctx.fn_wait_fences = get_dproc(device, "vkWaitForFences")
+  ctx.fn_get_fence_status = get_dproc(device, "vkGetFenceStatus")
+  ctx.fn_queue_submit = get_dproc(device, "vkQueueSubmit")
+  ctx.fn_create_query_pool = get_dproc(device, "vkCreateQueryPool")
+  ctx.fn_destroy_query_pool = get_dproc(device, "vkDestroyQueryPool")
+  ctx.fn_cmd_reset_query_pool = get_dproc(device, "vkCmdResetQueryPool")
+  ctx.fn_cmd_write_timestamp = get_dproc(device, "vkCmdWriteTimestamp")
+  ctx.fn_get_query_pool_results = get_dproc(device, "vkGetQueryPoolResults")
+
+  if ctx.fn_create_buffer == nil or ctx.fn_alloc_mem == nil or \
+     ctx.fn_create_shader_module == nil or ctx.fn_create_desc_set_layout == nil or \
+     ctx.fn_create_pipeline_layout == nil or ctx.fn_create_compute_pipelines == nil or \
+     ctx.fn_create_desc_pool == nil or ctx.fn_alloc_desc_sets == nil or \
+     ctx.fn_update_desc_sets == nil or ctx.fn_create_cmd_pool == nil or \
+     ctx.fn_alloc_cmd_bufs == nil or ctx.fn_cmd_dispatch == nil or \
+     ctx.fn_cmd_pipeline_barrier == nil or ctx.fn_create_fence == nil or \
+     ctx.fn_queue_submit == nil
+    vkc_destroy(ctx)
+    return false
+  end
+
+  cpci = StaticArray[U8, 24].zero()
+  vkc_put_u32(&cpci[0], 0, vkc_stype_cmd_pool_create)
+  vkc_put_u32(&cpci[0], 16, 2)
+  vkc_put_u32(&cpci[0], 20, queue_family)
+  ccp_opt = ctx.fn_create_cmd_pool
+  if ccp_opt == nil
+    vkc_destroy(ctx)
+    return false
+  end
+  ccp = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](ccp_opt)
+  if ccp(device, &cpci[0], nil, &ctx.cmd_pool) != 0
+    vkc_destroy(ctx)
+    return false
+  end
+
+  cbai = StaticArray[U8, 32].zero()
+  vkc_put_u32(&cbai[0], 0, vkc_stype_cmd_buf_alloc)
+  vkc_put_u64(&cbai[0], 16, ctx.cmd_pool)
+  vkc_put_u32(&cbai[0], 24, 0)
+  vkc_put_u32(&cbai[0], 28, 1)
+  acb_opt = ctx.fn_alloc_cmd_bufs
+  if acb_opt == nil
+    vkc_destroy(ctx)
+    return false
+  end
+  acb = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[Ptr[U8]?]) -> I32](acb_opt)
+  if acb(device, &cbai[0], &ctx.cmd_buf) != 0 or ctx.cmd_buf == nil
+    vkc_destroy(ctx)
+    return false
+  end
+
+  fci = StaticArray[U8, 24].zero()
+  vkc_put_u32(&fci[0], 0, vkc_stype_fence_create)
+  cf_opt = ctx.fn_create_fence
+  if cf_opt == nil
+    vkc_destroy(ctx)
+    return false
+  end
+  cf = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](cf_opt)
+  if cf(device, &fci[0], nil, &ctx.fence) != 0
+    vkc_destroy(ctx)
+    return false
+  end
+
+  cqp_opt = ctx.fn_create_query_pool
+  if ctx.props.timestamp_valid_bits > 0 and cqp_opt != nil
+    cqp = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](cqp_opt)
+    qpci = StaticArray[U8, 32].zero()
+    vkc_put_u32(&qpci[0], 0, vkc_stype_query_pool_create)
+    vkc_put_u32(&qpci[0], 20, vkc_query_type_timestamp)
+    vkc_put_u32(&qpci[0], 24, vkc_max_timestamps)
+    _ = cqp(device, &qpci[0], nil, &ctx.query_pool)
+  end
+
+  cpc_opt = ctx.fn_create_pipeline_cache
+  if cpc_opt != nil
+    cpc = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](cpc_opt)
+    pcci = StaticArray[U8, 40].zero()
+    vkc_put_u32(&pcci[0], 0, vkc_stype_pipeline_cache_create)
+    _ = cpc(device, &pcci[0], nil, &ctx.pipeline_cache)
+  end
+
+  ctx.ready = true
+  true
+end
+
+@[nogc]
+def vkc_load_pipeline_cache(ctx: Ptr[VkComputeCtx], data: Ptr[U8]?, bytes: Usize) -> Bool
+  dev_opt = ctx.device
+  cpc_opt = ctx.fn_create_pipeline_cache
+  dpc_opt = ctx.fn_destroy_pipeline_cache
+  if !ctx.ready or dev_opt == nil or cpc_opt == nil
+    return false
+  end
+  dev: Ptr[U8] = dev_opt
+  cpc = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](cpc_opt)
+  pcci = StaticArray[U8, 40].zero()
+  vkc_put_u32(&pcci[0], 0, vkc_stype_pipeline_cache_create)
+  if bytes > 0 and data != nil
+    vkc_put_u64(&pcci[0], 24, bytes.to_u64)
+    vkc_put_ptr(&pcci[0], 32, data)
+  end
+  new_cache: U64 = 0
+  if cpc(dev, &pcci[0], nil, &new_cache) != 0 or new_cache == 0
+    return false
+  end
+  if ctx.pipeline_cache != 0 and dpc_opt != nil
+    dpc = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](dpc_opt)
+    dpc(dev, ctx.pipeline_cache, nil)
+  end
+  ctx.pipeline_cache = new_cache
+  true
+end
+
+@[nogc]
+def vkc_get_pipeline_cache_size(ctx: Ptr[VkComputeCtx]) -> Usize
+  dev_opt = ctx.device
+  gpcd_opt = ctx.fn_get_pipeline_cache_data
+  if !ctx.ready or dev_opt == nil or gpcd_opt == nil or ctx.pipeline_cache == 0
+    return 0
+  end
+  dev: Ptr[U8] = dev_opt
+  gpcd = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[Usize], Ptr[U8]?) -> I32](gpcd_opt)
+  sz: Usize = 0
+  if gpcd(dev, ctx.pipeline_cache, &sz, nil) != 0
+    return 0
+  end
+  sz
+end
+
+@[nogc]
+def vkc_get_pipeline_cache_data(ctx: Ptr[VkComputeCtx], dst: Ptr[U8], cap: Usize) -> Usize
+  dev_opt = ctx.device
+  gpcd_opt = ctx.fn_get_pipeline_cache_data
+  if !ctx.ready or dev_opt == nil or gpcd_opt == nil or ctx.pipeline_cache == 0 or cap == 0
+    return 0
+  end
+  dev: Ptr[U8] = dev_opt
+  gpcd = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[Usize], Ptr[U8]?) -> I32](gpcd_opt)
+  sz: Usize = cap
+  if gpcd(dev, ctx.pipeline_cache, &sz, dst) != 0
+    return 0
+  end
+  sz
+end
+
+# ---- Slab & Free-List Sub-Allocator ----
+
+@[nogc]
+def vkc_suballoc_free(ctx: Ptr[VkComputeCtx], block_idx: I32, offset: U64, size: U64) -> Void
+  if block_idx < 0 or block_idx.to_usize >= vkc_pool_max_blocks or size == 0
+    return
+  end
+  # Coalesce with any existing adjacent free span in the same block
+  cur_off = offset
+  cur_sz = size
+  merged = true
+  while merged
+    merged = false
+    i: Usize = 0
+    while i < vkc_pool_max_free_spans
+      sp = ctx.pool_free_spans[i]
+      if sp.active and sp.block_idx == block_idx
+        if sp.offset + sp.size == cur_off
+          cur_off = sp.offset
+          cur_sz += sp.size
+          ctx.pool_free_spans[i].active = false
+          merged = true
+        elsif cur_off + cur_sz == sp.offset
+          cur_sz += sp.size
+          ctx.pool_free_spans[i].active = false
+          merged = true
+        end
+      end
+      i += 1
+    end
+  end
+
+  # Reclaim tail directly if this span touches the block bump cursor
+  blk = ctx.pool_blocks[block_idx.to_usize]
+  if cur_off + cur_sz == blk.used
+    ctx.pool_blocks[block_idx.to_usize].used = cur_off
+    return
+  end
+
+  # Otherwise insert into free-span table
+  j: Usize = 0
+  while j < vkc_pool_max_free_spans
+    if !ctx.pool_free_spans[j].active
+      ctx.pool_free_spans[j] = VkMemSpan.new(block_idx, cur_off, cur_sz, true)
+      return
+    end
+    j += 1
+  end
+end
+
+@[nogc]
+def vkc_suballoc_alloc(
+  ctx: Ptr[VkComputeCtx],
+  size: U64,
+  alignment: U64,
+  mem_type: U32,
+  is_host_vis: Bool,
+  coherent: Bool,
+  out_mem: Ptr[U64],
+  out_offset: Ptr[U64],
+  out_block: Ptr[I32],
+  out_mapped: Ptr[Ptr[U8]?]
+) -> Bool
+  out_mem.* = 0
+  out_offset.* = 0
+  out_block.* = -1
+  out_mapped.* = nil
+  if size == 0 or size > vkc_pool_max_suballoc_size
+    return false
+  end
+
+  eff_align = alignment
+  if eff_align < 64
+    eff_align = 64
+  end
+  if is_host_vis and !coherent and ctx.props.non_coherent_atom_size > eff_align
+    eff_align = ctx.props.non_coherent_atom_size
+  end
+
+  # 1. Search free spans for a matching block & aligned fit
+  si: Usize = 0
+  while si < vkc_pool_max_free_spans
+    sp = ctx.pool_free_spans[si]
+    if sp.active and sp.block_idx >= 0 and sp.block_idx.to_usize < vkc_pool_max_blocks
+      blk = ctx.pool_blocks[sp.block_idx.to_usize]
+      if blk.active and blk.mem_type == mem_type
+        aligned = vkc_align_up(sp.offset, eff_align)
+        sp_end = sp.offset + sp.size
+        if aligned <= sp_end and size <= sp_end - aligned
+          # Consume span; return leading/trailing fragments if any
+          ctx.pool_free_spans[si].active = false
+          lead = aligned - sp.offset
+          trail = sp_end - (aligned + size)
+          if lead > 0
+            vkc_suballoc_free(ctx, sp.block_idx, sp.offset, lead)
+          end
+          if trail > 0
+            vkc_suballoc_free(ctx, sp.block_idx, aligned + size, trail)
+          end
+          out_mem.* = blk.memory
+          out_offset.* = aligned
+          out_block.* = sp.block_idx
+          mp_opt = blk.mapped_ptr
+          if mp_opt != nil
+            mp: Ptr[U8] = mp_opt
+            out_mapped.* = &mp[aligned.to_usize]
+          end
+          ctx.pool_stats.suballoc_count += 1
+          ctx.pool_stats.reused_span_count += 1
+          return true
+        end
+      end
+    end
+    si += 1
+  end
+
+  # 2. Bump-allocate from an existing active block of the same memory type
+  bi: Usize = 0
+  while bi < vkc_pool_max_blocks
+    blk = ctx.pool_blocks[bi]
+    if blk.active and blk.mem_type == mem_type
+      aligned = vkc_align_up(blk.used, eff_align)
+      if aligned <= blk.size and size <= blk.size - aligned
+        gap = aligned - blk.used
+        if gap > 0
+          vkc_suballoc_free(ctx, bi.to_i32, blk.used, gap)
+        end
+        ctx.pool_blocks[bi].used = aligned + size
+        out_mem.* = blk.memory
+        out_offset.* = aligned
+        out_block.* = bi.to_i32
+        mp_opt = blk.mapped_ptr
+        if mp_opt != nil
+          mp: Ptr[U8] = mp_opt
+          out_mapped.* = &mp[aligned.to_usize]
+        end
+        ctx.pool_stats.suballoc_count += 1
+        return true
+      end
+    end
+    bi += 1
+  end
+
+  # 3. Allocate a fresh 64 MiB VkDeviceMemory block in an empty pool slot
+  dev_opt = ctx.device
+  am_opt = ctx.fn_alloc_mem
+  if dev_opt == nil or am_opt == nil
+    return false
+  end
+  dev: Ptr[U8] = dev_opt
+  amem = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](am_opt)
+
+  slot: I32 = -1
+  bi = 0
+  while bi < vkc_pool_max_blocks
+    if !ctx.pool_blocks[bi].active
+      slot = bi.to_i32
+      break
+    end
+    bi += 1
+  end
+  if slot < 0
+    return false
+  end
+
+  blk_sz = vkc_pool_block_size
+  mai = StaticArray[U8, 32].zero()
+  vkc_put_u32(&mai[0], 0, vkc_stype_mem_alloc)
+  vkc_put_u64(&mai[0], 16, blk_sz)
+  vkc_put_u32(&mai[0], 24, mem_type)
+
+  mem: U64 = 0
+  if amem(dev, &mai[0], nil, &mem) != 0 or mem == 0
+    return false
+  end
+
+  blk_mapped: Ptr[U8]? = nil
+  if is_host_vis
+    mm_opt = ctx.fn_map_mem
+    if mm_opt != nil
+      mm = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U64, U32, Ptr[Ptr[U8]?]) -> I32](mm_opt)
+      if mm(dev, mem, 0, vkc_whole_size, 0, &blk_mapped) != 0
+        blk_mapped = nil
+      end
+    end
+  end
+
+  ctx.pool_blocks[slot.to_usize] = VkMemBlock.new(mem, blk_sz, size, mem_type, is_host_vis, coherent, blk_mapped, true)
+  ctx.pool_stats.pool_blocks += 1
+  ctx.pool_stats.pooled_bytes += blk_sz
+  ctx.pool_stats.suballoc_count += 1
+
+  out_mem.* = mem
+  out_offset.* = 0
+  out_block.* = slot
+  out_mapped.* = blk_mapped
   true
 end
 
@@ -744,6 +1716,7 @@ def vkc_create_buffer(
   out_buf: Ptr[VkBufferHandle]
 ) -> Bool
   out_buf.* = VkBufferHandle.zero()
+  out_buf.pool_block = -1
   dev_opt = ctx.device
   cb_opt = ctx.fn_create_buffer
   db_opt = ctx.fn_destroy_buffer
@@ -782,6 +1755,7 @@ def vkc_create_buffer(
   req = StaticArray[U8, 24].zero()
   greq(dev, buf, &req[0])
   alloc_sz = vkc_get_u64(&req[0], 0)
+  alloc_align = vkc_get_u64(&req[0], 8)
   type_bits = vkc_get_u32(&req[0], 16)
 
   coherent = false
@@ -815,21 +1789,44 @@ def vkc_create_buffer(
     return false
   end
 
-  mai = StaticArray[U8, 32].zero()
-  vkc_put_u32(&mai[0], 0, vkc_stype_mem_alloc)
-  vkc_put_u64(&mai[0], 16, alloc_sz)
-  vkc_put_u32(&mai[0], 24, mtype.to_u32)
-
   mem: U64 = 0
-  if amem(dev, &mai[0], nil, &mem) != 0
-    db(dev, buf, nil)
-    return false
-  end
+  mem_offset: U64 = 0
+  pool_blk: I32 = -1
+  mapped_ptr: Ptr[U8]? = nil
 
-  if bmem(dev, buf, mem, 0) != 0
-    fmem(dev, mem, nil)
-    db(dev, buf, nil)
-    return false
+  # Try slab sub-allocator first for buffers <= 32 MiB
+  if vkc_suballoc_alloc(ctx, alloc_sz, alloc_align, mtype.to_u32, is_host_vis, coherent, &mem, &mem_offset, &pool_blk, &mapped_ptr)
+    if bmem(dev, buf, mem, mem_offset) != 0
+      vkc_suballoc_free(ctx, pool_blk, mem_offset, alloc_sz)
+      db(dev, buf, nil)
+      return false
+    end
+  else
+    # Dedicated VkDeviceMemory fallback for large allocations or exhausted pool
+    mai = StaticArray[U8, 32].zero()
+    vkc_put_u32(&mai[0], 0, vkc_stype_mem_alloc)
+    vkc_put_u64(&mai[0], 16, alloc_sz)
+    vkc_put_u32(&mai[0], 24, mtype.to_u32)
+
+    if amem(dev, &mai[0], nil, &mem) != 0
+      db(dev, buf, nil)
+      return false
+    end
+    if bmem(dev, buf, mem, 0) != 0
+      fmem(dev, mem, nil)
+      db(dev, buf, nil)
+      return false
+    end
+    if is_host_vis
+      mm_opt = ctx.fn_map_mem
+      if mm_opt != nil
+        mm = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U64, U32, Ptr[Ptr[U8]?]) -> I32](mm_opt)
+        if mm(dev, mem, 0, vkc_whole_size, 0, &mapped_ptr) != 0
+          mapped_ptr = nil
+        end
+      end
+    end
+    ctx.pool_stats.dedicated_count += 1
   end
 
   out_buf.buffer = buf
@@ -838,6 +1835,10 @@ def vkc_create_buffer(
   out_buf.alloc_size = alloc_sz
   out_buf.host_visible = is_host_vis
   out_buf.host_coherent = coherent
+  out_buf.mapped_ptr = mapped_ptr
+  out_buf.mem_offset = mem_offset
+  out_buf.pool_block = pool_blk
+  out_buf.owns_buffer = true
   true
 end
 
@@ -848,47 +1849,69 @@ def vkc_destroy_buffer(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle]) -> Void
     return
   end
   dev: Ptr[U8] = dev_opt
-  db_opt = ctx.fn_destroy_buffer
-  if buf.buffer != 0 and db_opt != nil
-    db = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](db_opt)
-    db(dev, buf.buffer, nil)
-    buf.buffer = 0
+  if buf.owns_buffer
+    db_opt = ctx.fn_destroy_buffer
+    if buf.buffer != 0 and db_opt != nil
+      db = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](db_opt)
+      db(dev, buf.buffer, nil)
+    end
+    if buf.pool_block >= 0
+      vkc_suballoc_free(ctx, buf.pool_block, buf.mem_offset, buf.alloc_size)
+    else
+      um_opt = ctx.fn_unmap_mem
+      if buf.mapped_ptr != nil and buf.memory != 0 and um_opt != nil
+        um = bitcast[@[nogc] Fn(Ptr[U8], U64) -> Void](um_opt)
+        um(dev, buf.memory)
+      end
+      fm_opt = ctx.fn_free_mem
+      if buf.memory != 0 and fm_opt != nil
+        fm = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](fm_opt)
+        fm(dev, buf.memory, nil)
+      end
+    end
   end
-  fm_opt = ctx.fn_free_mem
-  if buf.memory != 0 and fm_opt != nil
-    fm = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](fm_opt)
-    fm(dev, buf.memory, nil)
-    buf.memory = 0
-  end
+  buf.buffer = 0
+  buf.memory = 0
   buf.size = 0
   buf.alloc_size = 0
+  buf.mapped_ptr = nil
+  buf.mem_offset = 0
+  buf.pool_block = -1
+  buf.owns_buffer = false
 end
 
 @[nogc]
-def vkc_map_write(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], src: Ptr[U8], bytes: U64) -> Bool
+def vkc_map_write_at(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], offset: U64, src: Ptr[U8], bytes: U64) -> Bool
   dev_opt = ctx.device
-  mm_opt = ctx.fn_map_mem
-  um_opt = ctx.fn_unmap_mem
-  if !ctx.ready or dev_opt == nil or mm_opt == nil or um_opt == nil or !buf.host_visible or buf.memory == 0
+  if !ctx.ready or dev_opt == nil or !buf.host_visible or buf.memory == 0
     return false
   end
   if bytes == 0
     return true
   end
-  if bytes > buf.size
+  if offset > buf.size or bytes > buf.size - offset
     return false
   end
   dev: Ptr[U8] = dev_opt
-  mm = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U64, U32, Ptr[Ptr[U8]?]) -> I32](mm_opt)
-  um = bitcast[@[nogc] Fn(Ptr[U8], U64) -> Void](um_opt)
 
-  mapped_opt: Ptr[U8]? = nil
-  map_rc = mm(dev, buf.memory, 0, vkc_whole_size, 0, &mapped_opt)
-  if map_rc != 0 or mapped_opt == nil
+  unmap_after = false
+  mapped_opt = buf.mapped_ptr
+  if mapped_opt == nil
+    mm_opt = ctx.fn_map_mem
+    if mm_opt == nil
+      return false
+    end
+    mm = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U64, U32, Ptr[Ptr[U8]?]) -> I32](mm_opt)
+    if mm(dev, buf.memory, 0, vkc_whole_size, 0, &mapped_opt) != 0 or mapped_opt == nil
+      return false
+    end
+    unmap_after = true
+  end
+  if mapped_opt == nil
     return false
   end
   mapped: Ptr[U8] = mapped_opt
-  _ = vkc_memcpy(mapped, src, bytes.to_usize)
+  _ = vkc_memcpy(&mapped[offset.to_usize], src, bytes.to_usize)
 
   if !buf.host_coherent
     fl_opt = ctx.fn_flush_mem
@@ -903,31 +1926,49 @@ def vkc_map_write(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], src: Ptr[U8]
     end
   end
 
-  um(dev, buf.memory)
+  if unmap_after
+    um_opt = ctx.fn_unmap_mem
+    if um_opt != nil
+      um = bitcast[@[nogc] Fn(Ptr[U8], U64) -> Void](um_opt)
+      um(dev, buf.memory)
+    end
+  end
   true
 end
 
 @[nogc]
-def vkc_map_read(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], dst: Ptr[U8], bytes: U64) -> Bool
+def vkc_map_write(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], src: Ptr[U8], bytes: U64) -> Bool
+  vkc_map_write_at(ctx, buf, 0, src, bytes)
+end
+
+@[nogc]
+def vkc_map_read_at(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], offset: U64, dst: Ptr[U8], bytes: U64) -> Bool
   dev_opt = ctx.device
-  mm_opt = ctx.fn_map_mem
-  um_opt = ctx.fn_unmap_mem
-  if !ctx.ready or dev_opt == nil or mm_opt == nil or um_opt == nil or !buf.host_visible or buf.memory == 0
+  if !ctx.ready or dev_opt == nil or !buf.host_visible or buf.memory == 0
     return false
   end
   if bytes == 0
     return true
   end
-  if bytes > buf.size
+  if offset > buf.size or bytes > buf.size - offset
     return false
   end
   dev: Ptr[U8] = dev_opt
-  mm = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U64, U32, Ptr[Ptr[U8]?]) -> I32](mm_opt)
-  um = bitcast[@[nogc] Fn(Ptr[U8], U64) -> Void](um_opt)
 
-  mapped_opt: Ptr[U8]? = nil
-  map_rc = mm(dev, buf.memory, 0, vkc_whole_size, 0, &mapped_opt)
-  if map_rc != 0 or mapped_opt == nil
+  unmap_after = false
+  mapped_opt = buf.mapped_ptr
+  if mapped_opt == nil
+    mm_opt = ctx.fn_map_mem
+    if mm_opt == nil
+      return false
+    end
+    mm = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U64, U32, Ptr[Ptr[U8]?]) -> I32](mm_opt)
+    if mm(dev, buf.memory, 0, vkc_whole_size, 0, &mapped_opt) != 0 or mapped_opt == nil
+      return false
+    end
+    unmap_after = true
+  end
+  if mapped_opt == nil
     return false
   end
   mapped: Ptr[U8] = mapped_opt
@@ -945,9 +1986,90 @@ def vkc_map_read(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], dst: Ptr[U8],
     end
   end
 
-  _ = vkc_memcpy(dst, mapped, bytes.to_usize)
-  um(dev, buf.memory)
+  _ = vkc_memcpy(dst, &mapped[offset.to_usize], bytes.to_usize)
+  if unmap_after
+    um_opt = ctx.fn_unmap_mem
+    if um_opt != nil
+      um = bitcast[@[nogc] Fn(Ptr[U8], U64) -> Void](um_opt)
+      um(dev, buf.memory)
+    end
+  end
   true
+end
+
+@[nogc]
+def vkc_map_read(ctx: Ptr[VkComputeCtx], buf: Ptr[VkBufferHandle], dst: Ptr[U8], bytes: U64) -> Bool
+  vkc_map_read_at(ctx, buf, 0, dst, bytes)
+end
+
+@[nogc]
+def vkc_ensure_staging_up(ctx: Ptr[VkComputeCtx], bytes: U64) -> Bool
+  if ctx.staging_up.buffer != 0 and ctx.staging_up.size >= bytes
+    return true
+  end
+  if ctx.staging_up.buffer != 0 or ctx.staging_up.memory != 0
+    vkc_destroy_buffer(ctx, &ctx.staging_up)
+  end
+  cap: U64 = 65536
+  while cap < bytes
+    cap = cap * 2
+  end
+  vkc_create_buffer(ctx, cap, vkc_buf_usage_transfer_src, true, false, &ctx.staging_up)
+end
+
+@[nogc]
+def vkc_ensure_staging_down(ctx: Ptr[VkComputeCtx], bytes: U64) -> Bool
+  if ctx.staging_down.buffer != 0 and ctx.staging_down.size >= bytes
+    return true
+  end
+  if ctx.staging_down.buffer != 0 or ctx.staging_down.memory != 0
+    vkc_destroy_buffer(ctx, &ctx.staging_down)
+  end
+  cap: U64 = 65536
+  while cap < bytes
+    cap = cap * 2
+  end
+  vkc_create_buffer(ctx, cap, vkc_buf_usage_transfer_dst, true, true, &ctx.staging_down)
+end
+
+@[nogc]
+def vkc_upload_staged(ctx: Ptr[VkComputeCtx], dst_buf: U64, dst_offset: U64, src: Ptr[U8], bytes: U64) -> Bool
+  if bytes == 0
+    return true
+  end
+  if !vkc_ensure_staging_up(ctx, bytes)
+    return false
+  end
+  if !vkc_map_write_at(ctx, &ctx.staging_up, 0, src, bytes)
+    return false
+  end
+  if !vkc_cmd_begin(ctx)
+    return false
+  end
+  if !vkc_cmd_copy_buffer(ctx, ctx.staging_up.buffer, dst_buf, 0, dst_offset, bytes)
+    return false
+  end
+  vkc_cmd_end_and_submit(ctx)
+end
+
+@[nogc]
+def vkc_download_staged(ctx: Ptr[VkComputeCtx], src_buf: U64, src_offset: U64, dst: Ptr[U8], bytes: U64) -> Bool
+  if bytes == 0
+    return true
+  end
+  if !vkc_ensure_staging_down(ctx, bytes)
+    return false
+  end
+  if !vkc_cmd_begin(ctx)
+    return false
+  end
+  if !vkc_cmd_copy_buffer(ctx, src_buf, ctx.staging_down.buffer, src_offset, 0, bytes)
+    return false
+  end
+  if !vkc_cmd_end_and_submit(ctx)
+    return false
+  end
+  vkc_map_read_at(ctx, &ctx.staging_down, 0, dst, bytes)
 end
 
 # ---- Compute Pipelines & Descriptors ----
@@ -988,12 +2110,15 @@ def vkc_destroy_pipeline(ctx: Ptr[VkComputeCtx], pipe: Ptr[VkPipelineHandle]) ->
 end
 
 @[nogc]
-def vkc_create_pipeline(
+def vkc_create_pipeline_spec(
   ctx: Ptr[VkComputeCtx],
   spv_words: Ptr[U32],
   word_count: Usize,
   binding_count: U32,
   push_bytes: U32,
+  spec_ids: Ptr[U32]?,
+  spec_vals: Ptr[U32]?,
+  spec_count: U32,
   out_pipe: Ptr[VkPipelineHandle]
 ) -> Bool
   out_pipe.* = VkPipelineHandle.zero()
@@ -1006,7 +2131,7 @@ def vkc_create_pipeline(
   cdp_opt = ctx.fn_create_desc_pool
   if !ctx.ready or dev_opt == nil or csm_opt == nil or dsm_opt == nil or \
      cdsl_opt == nil or cpl_opt == nil or ccp_opt == nil or cdp_opt == nil or \
-     word_count < 5 or binding_count > vkc_max_bindings
+     word_count < 5 or binding_count > vkc_max_bindings or spec_count > vkc_max_spec_entries
     return false
   end
   dev: Ptr[U8] = dev_opt
@@ -1074,6 +2199,28 @@ def vkc_create_pipeline(
     return false
   end
 
+  # Optional VkSpecializationInfo (32 bytes) + VkSpecializationMapEntry[32] (16 bytes each)
+  spec_map = StaticArray[U8, 512].zero()
+  spec_info = StaticArray[U8, 32].zero()
+  has_spec = false
+  if spec_count > 0 and spec_ids != nil and spec_vals != nil
+    has_spec = true
+    sids: Ptr[U32] = spec_ids
+    svals: Ptr[U32] = spec_vals
+    si_i: U32 = 0
+    while si_i < spec_count
+      moff: Usize = si_i.to_usize * 16
+      vkc_put_u32(&spec_map[0], moff + 0, sids[si_i.to_usize])
+      vkc_put_u32(&spec_map[0], moff + 4, si_i * 4)
+      vkc_put_u64(&spec_map[0], moff + 8, 4)
+      si_i += 1
+    end
+    vkc_put_u32(&spec_info[0], 0, spec_count)
+    vkc_put_ptr(&spec_info[0], 8, &spec_map[0])
+    vkc_put_u64(&spec_info[0], 16, (spec_count * 4).to_u64)
+    vkc_put_ptr(&spec_info[0], 24, bitcast[Ptr[U8]](svals))
+  end
+
   # 4. ComputePipeline (VkComputePipelineCreateInfo: 96 bytes, embedded stage at offset 24)
   cpci = StaticArray[U8, 96].zero()
   vkc_put_u32(&cpci[0], 0, vkc_stype_compute_pipeline_create)
@@ -1081,10 +2228,13 @@ def vkc_create_pipeline(
   vkc_put_u32(&cpci[0], 44, vkc_shader_stage_compute)
   vkc_put_u64(&cpci[0], 48, sh_mod)
   vkc_put_ptr(&cpci[0], 56, "main")
+  if has_spec
+    vkc_put_ptr(&cpci[0], 64, &spec_info[0])
+  end
   vkc_put_u64(&cpci[0], 72, out_pipe.pipeline_layout)
   vkc_put_i32(&cpci[0], 88, -1)
 
-  rc = ccp(dev, 0, 1, &cpci[0], nil, &out_pipe.pipeline)
+  rc = ccp(dev, ctx.pipeline_cache, 1, &cpci[0], nil, &out_pipe.pipeline)
   dsm(dev, sh_mod, nil)
   if rc != 0
     vkc_destroy_pipeline(ctx, out_pipe)
@@ -1118,10 +2268,23 @@ def vkc_create_pipeline(
 end
 
 @[nogc]
-def vkc_alloc_and_bind_desc_set(
+def vkc_create_pipeline(
+  ctx: Ptr[VkComputeCtx],
+  spv_words: Ptr[U32],
+  word_count: Usize,
+  binding_count: U32,
+  push_bytes: U32,
+  out_pipe: Ptr[VkPipelineHandle]
+) -> Bool
+  vkc_create_pipeline_spec(ctx, spv_words, word_count, binding_count, push_bytes, nil, nil, 0, out_pipe)
+end
+
+@[nogc]
+def vkc_alloc_and_bind_desc_set_ranges(
   ctx: Ptr[VkComputeCtx],
   pipe: Ptr[VkPipelineHandle],
   buf_handles: Ptr[U64],
+  buf_offsets: Ptr[U64]?,
   buf_sizes: Ptr[U64],
   buf_count: U32,
   out_set: Ptr[U64]
@@ -1156,7 +2319,12 @@ def vkc_alloc_and_bind_desc_set(
     while i < buf_count
       boff: Usize = i.to_usize * 24
       vkc_put_u64(&binfos[0], boff + 0, buf_handles[i.to_usize])
-      vkc_put_u64(&binfos[0], boff + 8, 0)
+      b_offset: U64 = 0
+      if buf_offsets != nil
+        offs_p: Ptr[U64] = buf_offsets
+        b_offset = offs_p[i.to_usize]
+      end
+      vkc_put_u64(&binfos[0], boff + 8, b_offset)
       vkc_put_u64(&binfos[0], boff + 16, buf_sizes[i.to_usize])
 
       woff: Usize = i.to_usize * 64
@@ -1177,6 +2345,18 @@ def vkc_alloc_and_bind_desc_set(
 end
 
 @[nogc]
+def vkc_alloc_and_bind_desc_set(
+  ctx: Ptr[VkComputeCtx],
+  pipe: Ptr[VkPipelineHandle],
+  buf_handles: Ptr[U64],
+  buf_sizes: Ptr[U64],
+  buf_count: U32,
+  out_set: Ptr[U64]
+) -> Bool
+  vkc_alloc_and_bind_desc_set_ranges(ctx, pipe, buf_handles, nil, buf_sizes, buf_count, out_set)
+end
+
+@[nogc]
 def vkc_free_desc_set(ctx: Ptr[VkComputeCtx], desc_pool: U64, desc_set: U64) -> Void
   dev_opt = ctx.device
   fds_opt = ctx.fn_free_desc_sets
@@ -1189,32 +2369,122 @@ def vkc_free_desc_set(ctx: Ptr[VkComputeCtx], desc_pool: U64, desc_set: U64) -> 
   _ = fds(dev, desc_pool, 1, &s)
 end
 
-# ---- Command Recording, Barriers & Synchronous Submission ----
+# ---- Command Recording, Barriers, Timestamps & Sync/Async Submission ----
+
+@[nogc]
+def vkc_cmd_alloc_one(ctx: Ptr[VkComputeCtx], out_cmd: Ptr[Ptr[U8]?]) -> Bool
+  out_cmd.* = nil
+  dev_opt = ctx.device
+  acb_opt = ctx.fn_alloc_cmd_bufs
+  if !ctx.ready or dev_opt == nil or acb_opt == nil or ctx.cmd_pool == 0
+    return false
+  end
+  dev: Ptr[U8] = dev_opt
+  acb = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[Ptr[U8]?]) -> I32](acb_opt)
+  cbai = StaticArray[U8, 32].zero()
+  vkc_put_u32(&cbai[0], 0, vkc_stype_cmd_buf_alloc)
+  vkc_put_u64(&cbai[0], 16, ctx.cmd_pool)
+  vkc_put_u32(&cbai[0], 24, 0) # PRIMARY
+  vkc_put_u32(&cbai[0], 28, 1)
+  acb(dev, &cbai[0], out_cmd) == 0 and out_cmd.* != nil
+end
+
+@[nogc]
+def vkc_cmd_free_one(ctx: Ptr[VkComputeCtx], cmd: Ptr[U8]) -> Void
+  dev_opt = ctx.device
+  fcb_opt = ctx.fn_free_cmd_bufs
+  if dev_opt == nil or fcb_opt == nil or ctx.cmd_pool == 0
+    return
+  end
+  dev: Ptr[U8] = dev_opt
+  fcb = bitcast[@[nogc] Fn(Ptr[U8], U64, U32, Ptr[Ptr[U8]?]) -> Void](fcb_opt)
+  slot: Ptr[U8]? = cmd
+  fcb(dev, ctx.cmd_pool, 1, &slot)
+end
+
+@[nogc]
+def vkc_cmd_begin_buf(ctx: Ptr[VkComputeCtx], cmd: Ptr[U8], do_reset: Bool, reset_queries: Bool) -> Bool
+  rcb_opt = ctx.fn_reset_cmd_buf
+  bcb_opt = ctx.fn_begin_cmd_buf
+  if !ctx.ready or bcb_opt == nil
+    return false
+  end
+  if do_reset
+    if rcb_opt == nil
+      return false
+    end
+    rcb = bitcast[@[nogc] Fn(Ptr[U8], U32) -> I32](rcb_opt)
+    if rcb(cmd, 0) != 0
+      return false
+    end
+  end
+  bcb = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> I32](bcb_opt)
+  cbbi = StaticArray[U8, 32].zero()
+  vkc_put_u32(&cbbi[0], 0, vkc_stype_cmd_buf_begin)
+  vkc_put_u32(&cbbi[0], 16, 1) # VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+  if bcb(cmd, &cbbi[0]) != 0
+    return false
+  end
+  if reset_queries and ctx.query_pool != 0
+    rqp_opt = ctx.fn_cmd_reset_query_pool
+    if rqp_opt != nil
+      rqp = bitcast[@[nogc] Fn(Ptr[U8], U64, U32, U32) -> Void](rqp_opt)
+      rqp(cmd, ctx.query_pool, 0, vkc_max_timestamps)
+      ctx.ts_cursor = 0
+    end
+  end
+  true
+end
 
 @[nogc]
 def vkc_cmd_begin(ctx: Ptr[VkComputeCtx]) -> Bool
   cmd_opt = ctx.cmd_buf
-  rcb_opt = ctx.fn_reset_cmd_buf
-  bcb_opt = ctx.fn_begin_cmd_buf
-  if !ctx.ready or cmd_opt == nil or rcb_opt == nil or bcb_opt == nil
+  if cmd_opt == nil
     return false
   end
   cmd: Ptr[U8] = cmd_opt
-  rcb = bitcast[@[nogc] Fn(Ptr[U8], U32) -> I32](rcb_opt)
-  bcb = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8]) -> I32](bcb_opt)
-
-  if rcb(cmd, 0) != 0
-    return false
-  end
-  cbbi = StaticArray[U8, 32].zero()
-  vkc_put_u32(&cbbi[0], 0, vkc_stype_cmd_buf_begin)
-  vkc_put_u32(&cbbi[0], 16, 1) # VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
-  bcb(cmd, &cbbi[0]) == 0
+  vkc_cmd_begin_buf(ctx, cmd, true, true)
 end
 
 @[nogc]
-def vkc_cmd_dispatch_pass(
+def vkc_cmd_write_timestamp_buf(ctx: Ptr[VkComputeCtx], cmd: Ptr[U8], stage: U32) -> I32
+  wt_opt = ctx.fn_cmd_write_timestamp
+  if !ctx.ready or ctx.query_pool == 0 or wt_opt == nil or ctx.ts_cursor >= vkc_max_timestamps
+    return -1
+  end
+  slot = ctx.ts_cursor
+  ctx.ts_cursor += 1
+  wt = bitcast[@[nogc] Fn(Ptr[U8], U32, U64, U32) -> Void](wt_opt)
+  wt(cmd, stage, ctx.query_pool, slot)
+  slot.to_i32
+end
+
+@[nogc]
+def vkc_read_timestamp_ns(ctx: Ptr[VkComputeCtx], start_slot: I32, end_slot: I32) -> F64
+  dev_opt = ctx.device
+  gqpr_opt = ctx.fn_get_query_pool_results
+  if !ctx.ready or dev_opt == nil or ctx.query_pool == 0 or gqpr_opt == nil
+    return 0.0
+  end
+  if start_slot < 0 or end_slot < 0 or start_slot >= vkc_max_timestamps.to_i32 or end_slot >= vkc_max_timestamps.to_i32
+    return 0.0
+  end
+  dev: Ptr[U8] = dev_opt
+  gqpr = bitcast[@[nogc] Fn(Ptr[U8], U64, U32, U32, Usize, Ptr[U8], U64, U32) -> I32](gqpr_opt)
+  t0: U64 = 0
+  t1: U64 = 0
+  rc0 = gqpr(dev, ctx.query_pool, start_slot.to_u32, 1, 8, bitcast[Ptr[U8]](&t0), 8, vkc_query_result_64_wait)
+  rc1 = gqpr(dev, ctx.query_pool, end_slot.to_u32, 1, 8, bitcast[Ptr[U8]](&t1), 8, vkc_query_result_64_wait)
+  if rc0 != 0 or rc1 != 0 or t1 < t0
+    return 0.0
+  end
+  (t1 - t0).to_f64 * ctx.props.timestamp_period.to_f64
+end
+
+@[nogc]
+def vkc_cmd_dispatch_pass_buf(
   ctx: Ptr[VkComputeCtx],
+  cmd: Ptr[U8],
   pipe: Ptr[VkPipelineHandle],
   desc_set: U64,
   push_ptr: Ptr[U8]?,
@@ -1223,15 +2493,13 @@ def vkc_cmd_dispatch_pass(
   gy: U32,
   gz: U32
 ) -> Bool
-  cmd_opt = ctx.cmd_buf
   bp_opt = ctx.fn_cmd_bind_pipe
   bds_opt = ctx.fn_cmd_bind_desc_sets
   pc_opt = ctx.fn_cmd_push_const
   disp_opt = ctx.fn_cmd_dispatch
-  if !ctx.ready or cmd_opt == nil or bp_opt == nil or bds_opt == nil or disp_opt == nil or pipe.pipeline == 0
+  if !ctx.ready or bp_opt == nil or bds_opt == nil or disp_opt == nil or pipe.pipeline == 0
     return false
   end
-  cmd: Ptr[U8] = cmd_opt
   bp = bitcast[@[nogc] Fn(Ptr[U8], U32, U64) -> Void](bp_opt)
   bds = bitcast[@[nogc] Fn(Ptr[U8], U32, U64, U32, U32, Ptr[U64], U32, Ptr[U32]?) -> Void](bds_opt)
   disp = bitcast[@[nogc] Fn(Ptr[U8], U32, U32, U32) -> Void](disp_opt)
@@ -1251,19 +2519,73 @@ def vkc_cmd_dispatch_pass(
 end
 
 @[nogc]
-def vkc_cmd_memory_barrier(
+def vkc_cmd_dispatch_pass(
   ctx: Ptr[VkComputeCtx],
+  pipe: Ptr[VkPipelineHandle],
+  desc_set: U64,
+  push_ptr: Ptr[U8]?,
+  push_bytes: U32,
+  gx: U32,
+  gy: U32,
+  gz: U32
+) -> Bool
+  cmd_opt = ctx.cmd_buf
+  if cmd_opt == nil
+    return false
+  end
+  cmd: Ptr[U8] = cmd_opt
+  vkc_cmd_dispatch_pass_buf(ctx, cmd, pipe, desc_set, push_ptr, push_bytes, gx, gy, gz)
+end
+
+@[nogc]
+def vkc_cmd_dispatch_indirect_pass_buf(
+  ctx: Ptr[VkComputeCtx],
+  cmd: Ptr[U8],
+  pipe: Ptr[VkPipelineHandle],
+  desc_set: U64,
+  push_ptr: Ptr[U8]?,
+  push_bytes: U32,
+  indirect_buf: U64,
+  indirect_offset: U64
+) -> Bool
+  bp_opt = ctx.fn_cmd_bind_pipe
+  bds_opt = ctx.fn_cmd_bind_desc_sets
+  pc_opt = ctx.fn_cmd_push_const
+  di_opt = ctx.fn_cmd_dispatch_indirect
+  if !ctx.ready or bp_opt == nil or bds_opt == nil or di_opt == nil or pipe.pipeline == 0 or indirect_buf == 0
+    return false
+  end
+  bp = bitcast[@[nogc] Fn(Ptr[U8], U32, U64) -> Void](bp_opt)
+  bds = bitcast[@[nogc] Fn(Ptr[U8], U32, U64, U32, U32, Ptr[U64], U32, Ptr[U32]?) -> Void](bds_opt)
+  di = bitcast[@[nogc] Fn(Ptr[U8], U64, U64) -> Void](di_opt)
+
+  bp(cmd, vkc_pipeline_bind_compute, pipe.pipeline)
+  if desc_set != 0
+    dset = desc_set
+    bds(cmd, vkc_pipeline_bind_compute, pipe.pipeline_layout, 0, 1, &dset, 0, nil)
+  end
+  if push_bytes > 0 and push_ptr != nil and pc_opt != nil
+    pc = bitcast[@[nogc] Fn(Ptr[U8], U64, U32, U32, U32, Ptr[U8]) -> Void](pc_opt)
+    p: Ptr[U8] = push_ptr
+    pc(cmd, pipe.pipeline_layout, vkc_shader_stage_compute, 0, push_bytes, p)
+  end
+  di(cmd, indirect_buf, indirect_offset)
+  true
+end
+
+@[nogc]
+def vkc_cmd_memory_barrier_buf(
+  ctx: Ptr[VkComputeCtx],
+  cmd: Ptr[U8],
   src_stage: U32,
   dst_stage: U32,
   src_access: U32,
   dst_access: U32
 ) -> Bool
-  cmd_opt = ctx.cmd_buf
   pb_opt = ctx.fn_cmd_pipeline_barrier
-  if !ctx.ready or cmd_opt == nil or pb_opt == nil
+  if !ctx.ready or pb_opt == nil
     return false
   end
-  cmd: Ptr[U8] = cmd_opt
   pb = bitcast[@[nogc] Fn(Ptr[U8], U32, U32, U32, U32, Ptr[U8]?, U32, Ptr[U8]?, U32, Ptr[U8]?) -> Void](pb_opt)
 
   mb = StaticArray[U8, 24].zero()
@@ -1275,14 +2597,67 @@ def vkc_cmd_memory_barrier(
 end
 
 @[nogc]
-def vkc_cmd_compute_barrier(ctx: Ptr[VkComputeCtx]) -> Bool
-  vkc_cmd_memory_barrier(
+def vkc_cmd_memory_barrier(
+  ctx: Ptr[VkComputeCtx],
+  src_stage: U32,
+  dst_stage: U32,
+  src_access: U32,
+  dst_access: U32
+) -> Bool
+  cmd_opt = ctx.cmd_buf
+  if cmd_opt == nil
+    return false
+  end
+  cmd: Ptr[U8] = cmd_opt
+  vkc_cmd_memory_barrier_buf(ctx, cmd, src_stage, dst_stage, src_access, dst_access)
+end
+
+@[nogc]
+def vkc_cmd_compute_barrier_buf(ctx: Ptr[VkComputeCtx], cmd: Ptr[U8]) -> Bool
+  vkc_cmd_memory_barrier_buf(
     ctx,
+    cmd,
     vkc_stage_compute,
     vkc_stage_compute,
     vkc_access_shader_write,
     vkc_access_shader_read | vkc_access_shader_write
   )
+end
+
+@[nogc]
+def vkc_cmd_compute_barrier(ctx: Ptr[VkComputeCtx]) -> Bool
+  cmd_opt = ctx.cmd_buf
+  if cmd_opt == nil
+    return false
+  end
+  cmd: Ptr[U8] = cmd_opt
+  vkc_cmd_compute_barrier_buf(ctx, cmd)
+end
+
+@[nogc]
+def vkc_cmd_copy_buffer_buf(
+  ctx: Ptr[VkComputeCtx],
+  cmd: Ptr[U8],
+  src_buf: U64,
+  dst_buf: U64,
+  src_offset: U64,
+  dst_offset: U64,
+  bytes: U64
+) -> Bool
+  cp_opt = ctx.fn_cmd_copy_buffer
+  if !ctx.ready or cp_opt == nil or src_buf == 0 or dst_buf == 0
+    return false
+  end
+  if bytes == 0
+    return true
+  end
+  cp = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U32, Ptr[U8]) -> Void](cp_opt)
+  region = StaticArray[U8, 24].zero()
+  vkc_put_u64(&region[0], 0, src_offset)
+  vkc_put_u64(&region[0], 8, dst_offset)
+  vkc_put_u64(&region[0], 16, bytes)
+  cp(cmd, src_buf, dst_buf, 1, &region[0])
+  true
 end
 
 @[nogc]
@@ -1295,39 +2670,27 @@ def vkc_cmd_copy_buffer(
   bytes: U64
 ) -> Bool
   cmd_opt = ctx.cmd_buf
-  cp_opt = ctx.fn_cmd_copy_buffer
-  if !ctx.ready or cmd_opt == nil or cp_opt == nil or src_buf == 0 or dst_buf == 0
+  if cmd_opt == nil
     return false
   end
-  if bytes == 0
-    return true
-  end
   cmd: Ptr[U8] = cmd_opt
-  cp = bitcast[@[nogc] Fn(Ptr[U8], U64, U64, U32, Ptr[U8]) -> Void](cp_opt)
-  region = StaticArray[U8, 24].zero()
-  vkc_put_u64(&region[0], 0, src_offset)
-  vkc_put_u64(&region[0], 8, dst_offset)
-  vkc_put_u64(&region[0], 16, bytes)
-  cp(cmd, src_buf, dst_buf, 1, &region[0])
-  true
+  vkc_cmd_copy_buffer_buf(ctx, cmd, src_buf, dst_buf, src_offset, dst_offset, bytes)
 end
 
 @[nogc]
-def vkc_cmd_end_and_submit(ctx: Ptr[VkComputeCtx]) -> Bool
+def vkc_cmd_end_and_submit_buf(ctx: Ptr[VkComputeCtx], cmd: Ptr[U8]) -> Bool
   dev_opt = ctx.device
   q_opt = ctx.queue
-  cmd_opt = ctx.cmd_buf
   ecb_opt = ctx.fn_end_cmd_buf
   rf_opt = ctx.fn_reset_fences
   wf_opt = ctx.fn_wait_fences
   qs_opt = ctx.fn_queue_submit
-  if !ctx.ready or dev_opt == nil or q_opt == nil or cmd_opt == nil or \
+  if !ctx.ready or dev_opt == nil or q_opt == nil or \
      ecb_opt == nil or rf_opt == nil or wf_opt == nil or qs_opt == nil or ctx.fence == 0
     return false
   end
   dev: Ptr[U8] = dev_opt
   q: Ptr[U8] = q_opt
-  cmd: Ptr[U8] = cmd_opt
 
   ecb = bitcast[@[nogc] Fn(Ptr[U8]) -> I32](ecb_opt)
   rf = bitcast[@[nogc] Fn(Ptr[U8], U32, Ptr[U64]) -> I32](rf_opt)
@@ -1353,6 +2716,101 @@ def vkc_cmd_end_and_submit(ctx: Ptr[VkComputeCtx]) -> Bool
     return false
   end
   wf(dev, 1, &f, 1, vkc_whole_size) == 0
+end
+
+@[nogc]
+def vkc_cmd_end_and_submit(ctx: Ptr[VkComputeCtx]) -> Bool
+  cmd_opt = ctx.cmd_buf
+  if cmd_opt == nil
+    return false
+  end
+  cmd: Ptr[U8] = cmd_opt
+  vkc_cmd_end_and_submit_buf(ctx, cmd)
+end
+
+@[nogc]
+def vkc_cmd_end_and_submit_async(ctx: Ptr[VkComputeCtx], cmd: Ptr[U8], out_fence: Ptr[U64]) -> Bool
+  out_fence.* = 0
+  dev_opt = ctx.device
+  q_opt = ctx.queue
+  ecb_opt = ctx.fn_end_cmd_buf
+  cf_opt = ctx.fn_create_fence
+  df_opt = ctx.fn_destroy_fence
+  qs_opt = ctx.fn_queue_submit
+  if !ctx.ready or dev_opt == nil or q_opt == nil or ecb_opt == nil or cf_opt == nil or qs_opt == nil
+    return false
+  end
+  dev: Ptr[U8] = dev_opt
+  q: Ptr[U8] = q_opt
+
+  ecb = bitcast[@[nogc] Fn(Ptr[U8]) -> I32](ecb_opt)
+  cf = bitcast[@[nogc] Fn(Ptr[U8], Ptr[U8], Ptr[U8]?, Ptr[U64]) -> I32](cf_opt)
+  qs = bitcast[@[nogc] Fn(Ptr[U8], U32, Ptr[U8], U64) -> I32](qs_opt)
+
+  if ecb(cmd) != 0
+    return false
+  end
+
+  fci = StaticArray[U8, 24].zero()
+  vkc_put_u32(&fci[0], 0, vkc_stype_fence_create)
+  f: U64 = 0
+  if cf(dev, &fci[0], nil, &f) != 0 or f == 0
+    return false
+  end
+
+  cmd_slot: Ptr[U8]? = cmd
+  si = StaticArray[U8, 72].zero()
+  vkc_put_u32(&si[0], 0, vkc_stype_submit_info)
+  vkc_put_u32(&si[0], 40, 1)
+  vkc_put_ptr(&si[0], 48, bitcast[Ptr[U8]](&cmd_slot))
+
+  if qs(q, 1, &si[0], f) != 0
+    if df_opt != nil
+      df = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](df_opt)
+      df(dev, f, nil)
+    end
+    return false
+  end
+
+  out_fence.* = f
+  true
+end
+
+@[nogc]
+def vkc_fence_is_signaled(ctx: Ptr[VkComputeCtx], fence: U64) -> Bool
+  dev_opt = ctx.device
+  gfs_opt = ctx.fn_get_fence_status
+  if !ctx.ready or dev_opt == nil or gfs_opt == nil or fence == 0
+    return false
+  end
+  dev: Ptr[U8] = dev_opt
+  gfs = bitcast[@[nogc] Fn(Ptr[U8], U64) -> I32](gfs_opt)
+  gfs(dev, fence) == 0
+end
+
+@[nogc]
+def vkc_fence_wait_and_destroy(ctx: Ptr[VkComputeCtx], fence: U64, cmd: Ptr[U8]?) -> Bool
+  dev_opt = ctx.device
+  wf_opt = ctx.fn_wait_fences
+  df_opt = ctx.fn_destroy_fence
+  ok = false
+  if dev_opt != nil and fence != 0
+    dev: Ptr[U8] = dev_opt
+    if wf_opt != nil
+      wf = bitcast[@[nogc] Fn(Ptr[U8], U32, Ptr[U64], U32, U64) -> I32](wf_opt)
+      f = fence
+      ok = wf(dev, 1, &f, 1, vkc_whole_size) == 0
+    end
+    if df_opt != nil
+      df = bitcast[@[nogc] Fn(Ptr[U8], U64, Ptr[U8]?) -> Void](df_opt)
+      df(dev, fence, nil)
+    end
+  end
+  if cmd != nil
+    c: Ptr[U8] = cmd
+    vkc_cmd_free_one(ctx, c)
+  end
+  ok
 end
 
 @[nogc]
