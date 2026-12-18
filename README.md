@@ -4,31 +4,50 @@
 
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
 
-GPU compute runtime and SPIR-V kernel builder for the H programming language.
+GPU compute runtime and SPIR-V kernel builder for the [H](https://github.com/hlangdev/h-lang) programming language.
 
-> [!NOTE]
-> **Developer's Note:** AI was used throughout development of this project.
+`hlgpu` compiles directly with `hlc` and has no external build dependencies. At runtime it loads Vulkan dynamically (`libvulkan`, MoltenVK, or `vulkan-1.dll`) with no link-time Vulkan dependency.
 
-## Current Status
+## Overview
 
-`hlgpu` is heavily in development (`0.1.0`). APIs, kernel builders, and runtime interfaces will change as GPU support matures.
+- **SPIR-V 1.3 kernel builder:** Emit `GLCompute` SPIR-V modules directly from H with `KernelBuilder`, supporting storage buffers, push constants, specialization constants, workgroup shared memory, subgroups, atomics, structured control flow, and `GLSL.std.450` math intrinsics.
+- **Verification and disassembly:** Structural validation (`verify_spirv`) and pure-H disassembly (`disassemble_spirv`) for generated SPIR-V streams without external tools.
+- **Dynamic Vulkan 1.1 compute runtime:** `@[nogc]` loader supporting Linux, FreeBSD, macOS, and Windows with multi-GPU enumeration, persistent host-visible mappings, `VkDeviceMemory` sub-allocation, pipeline caching, async fences, GPU timestamp queries, indirect dispatch, and external Vulkan context/buffer interop.
+- **Built-in compute kernels:** Ready-to-use kernels for vector operations, activations, normalization, reductions, prefix sums, histograms, tiled transpose, matrix multiplication, and quantized GEMV.
 
-## Project Scope
+## Installation
 
-`hlgpu` exists to build native, first-class GPU compute support for H in a single standalone repository that anyone can fork, study, or contribute to. The long-term goal is to grow a practical GPU compute stack for H that can compete with established GPU compute ecosystems.
+Requires the [H toolchain](https://github.com/hlangdev/h-lang) (`hlc` and `hlpkg`).
 
-The library has no external dependencies and compiles directly with `hlc`. It can be built and tested on its own, or linked into `hllibs` and other H projects through `h.toml`.
+Pin `hlgpu` as a dependency with `hlpkg`:
 
+```sh
+hlpkg pin hlangdev/hlgpu
+hlpkg sync --locked
+```
 
-## Quick Start
+Or declare it in `h.toml`:
 
-### Build and Test Standalone
+```toml
+[dependencies]
+hlgpu = { github = "hlangdev/hlgpu" }
+```
 
-Requires `hlc` in `PATH`. If a Vulkan compute driver is available, the test suite runs live GPU dispatches in addition to offline SPIR-V verification. Without a Vulkan driver, offline verification tests still run and live GPU tests skip cleanly.
+For local development against a sibling checkout:
+
+```toml
+[dependencies]
+hlgpu = "../hlgpu"
+```
+
+## Build & Test
+
+When a Vulkan compute driver is available, the test suite runs live GPU dispatches alongside offline SPIR-V verification. Without a Vulkan driver, offline verification tests still run and live GPU tests skip cleanly.
 
 ```sh
 make build
 make test
+make bench
 ```
 
 You can also invoke the test runner directly:
@@ -37,16 +56,7 @@ You can also invoke the test runner directly:
 hlc test -I src tests/hlgpu_test.hln
 ```
 
-### Use in an H Project
-
-Add `hlgpu` as a dependency in your project's `h.toml`:
-
-```toml
-[dependencies]
-hlgpu = "../hlgpu"
-```
-
-### Minimal Example
+## Example
 
 ```h
 import "hlgpu"
@@ -87,11 +97,12 @@ def main() -> Void
 end
 ```
 
-## Related Projects
+## Documentation & Related Projects
 
-- [h-lang](https://github.com/buntatoes/h-lang): The H compiler and standard library.
-- [hllibs](https://github.com/buntatoes/hllibs): Collection of libraries for H.
+- [CHANGELOG.md](CHANGELOG.md): Release history.
+- [h-lang](https://github.com/hlangdev/h-lang): The H compiler and standard library.
+- [hllibs](https://github.com/hlangdev/hllibs): Library collection for H.
 
 ## License
 
-Licensed under the BSD 3-Clause License. See [LICENSE](LICENSE) for details.
+Licensed under the BSD 3-Clause License. See [LICENSE](LICENSE).
