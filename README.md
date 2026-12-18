@@ -2,7 +2,7 @@
 
 # hlgpu
 
-[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
+[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-green.svg)](LICENSE)
 
 GPU compute runtime and SPIR-V kernel builder for the [H](https://github.com/hlangdev/h-lang) programming language.
 
